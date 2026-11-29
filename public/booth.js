@@ -1,6 +1,8 @@
-import {element, loadImage, request, toJpeg} from './common.js';
+import {element, loadImage, request, requireRole, toJpeg} from './common.js';
 import {formatPrintCode} from './print-code.js';
 import {drawPrintPanel, panelHeight, printHeight, printWidth} from './print-layout.js';
+
+await requireRole('booth');
 
 const input = element('code');
 const find = element('find');

@@ -1,4 +1,6 @@
-import {element, effects, request} from './common.js';
+import {element, effects, request, requireRole} from './common.js';
+
+await requireRole('admin');
 
 const search = element('search');
 const sort = element('sort');
@@ -12,6 +14,27 @@ let records = [];
 let printed = false;
 let loaded = false;
 let refreshVersion = 0;
+const queueImages = new Set();
+const mediaImages = new Set();
+
+function clearImages(images) {
+  for (const url of images) URL.revokeObjectURL(url);
+  images.clear();
+}
+
+async function setImage(image, path, images, errorTarget) {
+  try {
+    const url = URL.createObjectURL(await (await request(path)).blob());
+    if (!image.isConnected) {
+      URL.revokeObjectURL(url);
+      return;
+    }
+    images.add(url);
+    image.src = url;
+  } catch (failure) {
+    if (image.isConnected) errorTarget.textContent = failure.message;
+  }
+}
 
 function create(tag, className, content) {
   const node = document.createElement(tag);
@@ -24,14 +47,29 @@ function row(order) {
   const path = '/api/prints/' + order.code;
   const thumbnail = create('img', 'order-thumb');
   thumbnail.alt = '列印相片 ' + order.code;
-  thumbnail.src = path;
   thumbnail.loading = 'lazy';
   const caption = create('div', '');
   caption.append(create('strong', 'order-code', order.code), create('span', 'order-effect', effects[order.effect]));
   const minutes = create('time', 'order-time', timeFormatter.format(new Date(order.uploadedAt)));
   minutes.dateTime = order.uploadedAt;
-  const download = create('a', 'download', '下載 JPEG');
-  download.href = path + '?download=1';
+  const download = create('button', 'download', '下載 JPEG');
+  download.type = 'button';
+  download.addEventListener('click', async () => {
+    download.disabled = true;
+    try {
+      const blob = await (await request(path + '?download=1')).blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = order.code + '.jpg';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (failure) {
+      message.textContent = failure.message;
+    } finally {
+      download.disabled = false;
+    }
+  });
   const button = create('button', 'secondary', order.printed ? '改為待列印' : '標記已列印');
   button.disabled = busy.has(order.code);
   button.addEventListener('click', async () => {
@@ -57,6 +95,7 @@ function row(order) {
   actions.append(download, button);
   const wrapper = create('div', 'queue-row');
   wrapper.append(thumbnail, caption, minutes, actions);
+  queueMicrotask(() => setImage(thumbnail, path, queueImages, message));
   return wrapper;
 }
 
@@ -78,6 +117,7 @@ function render() {
   const signature = matching.length ? JSON.stringify(matching) : emptyMessage;
   if (orders.dataset.signature === signature) return;
   orders.dataset.signature = signature;
+  clearImages(queueImages);
   orders.replaceChildren(...(matching.length ? matching.map(row) : [
     create('p', 'empty', emptyMessage)
   ]));
@@ -123,9 +163,9 @@ function mediaItem(image) {
   const path = '/api/media/' + collection + '/' + image.code;
   const preview = image.ready ? document.createElement('img') : document.createElement('span');
   if (image.ready) {
-    preview.src = path;
     preview.alt = image.code;
     preview.loading = 'lazy';
+    queueMicrotask(() => setImage(preview, path, mediaImages, mediaMessage));
   } else {
     preview.className = 'media-placeholder';
     preview.textContent = '生成中';
@@ -154,6 +194,7 @@ async function loadMedia(kind = collection) {
   const version = ++mediaVersion;
   element('media-originals').setAttribute('aria-pressed', String(kind === 'originals'));
   element('media-effects').setAttribute('aria-pressed', String(kind === 'effects'));
+  clearImages(mediaImages);
   mediaList.replaceChildren();
   mediaMessage.textContent = '載入中…';
   try {
@@ -174,6 +215,11 @@ element('open-media').addEventListener('click', () => {
 element('media-originals').addEventListener('click', () => loadMedia('originals'));
 element('media-effects').addEventListener('click', () => loadMedia('effects'));
 element('media-refresh').addEventListener('click', () => loadMedia());
+mediaDialog.addEventListener('close', () => {
+  mediaVersion++;
+  mediaList.replaceChildren();
+  clearImages(mediaImages);
+});
 deleteDialog.addEventListener('close', async () => {
   const selected = pendingDelete;
   pendingDelete = null;

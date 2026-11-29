@@ -1,0 +1,4 @@
+project_id = "wedding-photobooth"
+
+[functions.api]
+verify_jwt = false

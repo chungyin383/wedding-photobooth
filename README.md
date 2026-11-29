@@ -1,26 +1,72 @@
 # Wedding Photobooth
 
-This bundle contains the runnable prototype and the agreed [production spec](PRODUCT_SPEC.md). The production frontend target is GitHub Pages, with Supabase for the backend.
+The three Traditional Chinese pages use GitHub Pages for the interface and Supabase for the database, private photo storage and server functions. The current effect provider is a **mock**: it stores a copy of the original and makes it available after about 30 seconds. It does not call OpenAI.
 
-## Run locally
+Read [PRODUCT_SPEC.md](PRODUCT_SPEC.md) for the image dimensions, access rules and event workflow.
 
-1. Use Node.js 24 or later. The local prototype has no npm dependencies.
-2. Copy `.env.example` to `.env.local`. Set `PASSWORD` for both booth and admin access. Set `SESSION_SECRET` to a random value, for example with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`. Anyone who knows `PASSWORD` can sign in as admin; the two roles still use separate sessions.
-3. Run `npm run dev`. Open the paths below on `http://localhost:3000`. Data lives in memory during local development.
-4. Run `npm test` for crop geometry, permissions, effect reuse, print confirmation and staff deletion.
+## Before you begin
 
-| Path | Purpose |
-|---|---|
-| `/upload` | Guest crop and upload |
-| `/booth` | iPad effect generation, preview and print confirmation |
-| `/admin` | Staff queue and advanced photo management |
+You need your own [Supabase account](https://supabase.com/) and a GitHub account/repository; creating a Supabase project requires account registration. Project creation, billing, and deployment require your approval and account access. Never share passwords, the Supabase secret/service-role key, database password or an OpenAI key in chat or commit them to GitHub.
 
-The prototype simulates a 30-second provider response by storing a mock image and its ready time. It uses a copy of the input image for every effect. The code includes a local Worker-compatible server and SQLite adapter so all three pages can be tested together.
+The Supabase **project URL** and **publishable/anon key** are public client settings. They are not the same as the secret/service-role key. The frontend contains no OpenAI key.
 
-## Continue in VS Code
+## First-time Supabase and GitHub Pages setup
 
-Open the extracted folder and give Copilot this prompt:
+These steps create a new, empty event database; do not apply them to an existing project with data without reviewing the migration. Dashboard labels can change.
 
-> Read PRODUCT_SPEC.md and .github/copilot-instructions.md. Use the files in public/ as the working UI reference. Port the three static pages to GitHub Pages and implement the backend in Supabase. Start with the existing mock flow and preserve the exact image layout, cache and print semantics. Verify the event workflow before replacing the mock with OpenAI.
+1. Sign up at [Supabase](https://supabase.com/), create an organization and a project, choose a region, and save the database password securely. Wait for the project to finish provisioning. In **Connect** or **Project Settings → API Keys**, find the project URL, project reference (the ID in the project URL), and the publishable key (or legacy `anon` key). Do **not** copy a secret/service-role key into the frontend.
+2. Push this repository to GitHub. Under repository **Settings → Pages**, choose **GitHub Actions** as the source. The included workflow deploys pushes to `main` and can also be started in **Actions → Deploy GitHub Pages → Run workflow**. The resulting site is normally `https://YOUR-USERNAME.github.io/YOUR-REPOSITORY/`; the site address is also shown in Pages settings.
+3. In `public/config.js`, set `supabaseUrl` to the project URL and `supabasePublishableKey` to the publishable/anon key. Leave `useLocalPrototype` as `false`. Commit and push these public values to `main` to redeploy. Open `upload.html`, `booth.html`, and `admin.html` under the site address; the root redirects to the upload page. Create the wedding QR code from the full `upload.html` URL.
+4. Install the [Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started). From a terminal in this project folder run:
 
-`worker.js` and `auth.js` show the prototype routes and role checks. `drizzle/` contains the prototype SQLite schema. Use it as a reference when creating the Postgres migration. The ZIP contains configuration key names and source code.
+   ```powershell
+   supabase login
+   supabase link --project-ref YOUR_PROJECT_REF
+   supabase db push
+   ```
+
+   The CLI may prompt for the database password. This migration creates the private storage bucket and database tables/functions. Check the target project and migration list before confirming. It does **not** import data from the in-memory prototype.
+5. In the Supabase dashboard, go to **Edge Functions → Secrets** and add:
+
+   | Name | Value |
+   |---|---|
+   | `PASSWORD` | A strong shared booth/admin password, known only to trusted staff |
+   | `SESSION_SECRET` | A long random secret, different from the password |
+   | `CORS_ORIGIN` | Exact Pages origin, for example `https://YOUR-USERNAME.github.io` (no repository path or trailing slash) |
+
+   Generate a random secret locally with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`, and paste it into the dashboard, not source control. Supabase supplies `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to Edge Functions automatically. The shared password and signing secret must remain server-only.
+6. Deploy from the project folder:
+
+   ```powershell
+   supabase functions deploy api --use-api
+   ```
+
+   The function configuration disables Supabase's gateway JWT check because this app uses its own distinct, expiring booth/admin bearer sessions. The function itself enforces these roles on every protected route. Do not remove those checks. `--use-api` deploys without requiring local Docker.
+7. Wait for the GitHub Actions deployment to finish, open the Pages upload URL, and perform the event checks below. If you see a CORS error, verify the exact `CORS_ORIGIN`, project URL, publishable key and function deployment. Browser sessions last 18 hours and are stored separately per role and browser; anyone with access to that browser may use the session until it expires. Clear browser site data on shared devices after the event.
+
+This deployment and the database migration have not yet been verified against a real Supabase project; perform the checks below before relying on them. If you need help with any setup step, share the error text **without** keys, passwords, session tokens or private photos.
+
+If an admin deletion reports a storage error, the database entry may already be removed even though the private file remains. Check the Edge Function logs for the object path and remove that object from the private bucket in the Supabase dashboard; do not delete print snapshots. Likewise, after a network failure during upload or confirmation, a private orphaned object may need manual cleanup. Investigate before deleting anything.
+
+## Run the original prototype locally
+
+1. Use Node.js 24 or later. No npm dependencies are required.
+2. Copy `.env.example` to `.env.local`, set `PASSWORD` and set `SESSION_SECRET` to a random value, for example generated with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`. Keep `.env.local` private.
+3. Run `npm run dev`, then open `http://localhost:3000/upload`, `/booth` or `/admin`. The prototype uses an in-memory database and storage; restarting it erases the data. This is not the Supabase backend.
+4. Run `npm test` for local regression tests, including the Supabase handler with mocked storage and database responses. `npm run build` produces the static site in `dist/site`. The database test in `supabase/tests/database.test.sql` requires a local Supabase stack and must **not** be run on the event database: PostgreSQL sequence changes are not rolled back by its test transaction.
+
+## Event checks
+
+Before the event, test the deployed system on the actual phone, iPads and printer:
+
+1. Upload a photo, generate A and B, and return to A: the stored A should appear immediately. Refresh while an effect is pending and check that it finishes.
+2. Confirm only B. In admin, verify the queue contains B but not A; **進階工具 → 相片管理** must list the original and both effects, including any pending effects.
+3. Cancel a deletion and check that nothing changes. Test deleting an effect and regenerating it, and verify that deleting the original or effect does not affect a previously confirmed print.
+4. Download the JPEG and compare it with the booth preview. Print a test on the Canon SELPHY CP1500 using Postcard/P Size (100 × 148 mm) and Borderless. Both image panels must fill the page edge to edge.
+5. Verify booth credentials cannot call admin routes and vice versa. The *same* password can sign in to either role, so anyone who knows it can also enter admin. Give it only to trusted staff.
+
+The images are private, but the QR upload page is public. Tell guests how their photos will be used and retained; monitor Supabase storage and bandwidth, and delete event data when it is no longer needed. Check Supabase plan limits and project availability before the event.
+
+## OpenAI later
+
+The fake provider is intentional: it returns an OpenAI-like `data[0].b64_json` response containing the original image, while the app polls the saved job and displays a simulated 30-second countdown. Complete the deployed mock and device checks above before enabling a real provider. OpenAI image APIs can return image data and support optional streaming of partial images; streaming is not required for this app's polling UI and should not be treated as a guaranteed completion-time estimate. A real integration needs server-side credentials, a persistent job, timeout/recovery handling, and an atomic claim before any billable request. See the [OpenAI image generation guide](https://developers.openai.com/api/docs/guides/tools-image-generation).

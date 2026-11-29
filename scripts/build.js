@@ -2,12 +2,19 @@ import {mkdirSync, existsSync, readFileSync, writeFileSync, copyFileSync} from '
 
 const pages = ['/upload', '/booth', '/admin'];
 const assets = {};
+mkdirSync('dist/site', {recursive: true});
 for (const route of pages) {
-  assets[route] = {type: 'text/html; charset=utf-8', body: readFileSync('public/' + route.slice(1) + '.html', 'utf8')};
+  const file = route.slice(1) + '.html';
+  const body = readFileSync('public/' + file, 'utf8');
+  copyFileSync('public/' + file, 'dist/site/' + file);
+  assets[route] = {type: 'text/html; charset=utf-8', body: body.replaceAll('="./', '="/')};
 }
-for (const file of ['style.css', 'common.js', 'print-code.js', 'print-layout.js', 'upload.js', 'booth.js', 'admin.js']) {
+for (const file of ['style.css', 'config.js', 'common.js', 'print-code.js', 'print-layout.js', 'upload.js', 'booth.js', 'admin.js']) {
   assets['/' + file] = {type: file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', body: readFileSync('public/' + file, 'utf8')};
+  copyFileSync('public/' + file, 'dist/site/' + file);
 }
+assets['/config.js'].body = "export const supabaseUrl = ''; export const supabasePublishableKey = ''; export const useLocalPrototype = true;";
+writeFileSync('dist/site/index.html', '<!doctype html><html lang="zh-Hant-HK"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=./upload.html"><title>上載相片</title></head><body><a href="./upload.html">上載相片</a></body></html>');
 mkdirSync('dist/server', {recursive: true});
 const printCodes = readFileSync('public/print-code.js', 'utf8').replace(/^export /gm, '');
 const auth = readFileSync('auth.js', 'utf8').replace(/^export /gm, '');
