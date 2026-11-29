@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-Hant-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f8f4ed">
+<title>列印佇列 · 婚禮相片亭</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/admin.js"></script>
+</head>
+<body class="admin">
+<header class="masthead"><span class="mark" aria-hidden="true">✦</span><span>婚禮相片亭</span></header>
+<main class="admin-layout">
+<div class="admin-workspace">
+<aside class="admin-sidebar" aria-label="管理選單">
+  <details>
+    <summary>進階工具</summary>
+    <button class="secondary" id="open-media" type="button">相片管理</button>
+  </details>
+</aside>
+<div class="admin-queue">
+
+<div class="queue-heading">
+  <div><h1>列印佇列</h1><p class="intro">下載 JPEG，選擇「P 尺寸／明信片（100 × 148 毫米）」及「無邊框」，列印後更新狀態。</p></div>
+  <output class="count" id="pending-count" aria-label="待列印數量">—</output>
+</div>
+<section aria-label="列印管理">
+  <div class="toolbar">
+    <div class="tabs" aria-label="列印狀態篩選">
+      <button type="button" id="pending" aria-pressed="true">待列印</button>
+      <button type="button" id="printed" aria-pressed="false">已列印</button>
+    </div>
+    <label class="search-label"><span class="sr-only">搜尋編號</span><input id="search" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="4" placeholder="搜尋編號（如 A002 或 002）"></label>
+    <label class="sort-label"><span class="sr-only">排序</span><select id="sort"><option value="new">上載時間（最新）</option><option value="old">上載時間（最早）</option><option value="code">列印編號（升序）</option></select></label>
+    <button class="secondary" id="refresh">更新</button>
+  </div>
+  <p id="queue-message" class="message" role="status"></p>
+  <div class="card queue">
+    <div class="queue-row table-head" aria-hidden="true"><span>相片</span><span>列印編號</span><span>上載時間</span><span>操作</span></div>
+    <div id="orders"><p class="empty">載入中⋯</p></div>
+  </div>
+</section>
+</div>
+</div>
+<dialog id="media-dialog" aria-labelledby="media-title">
+  <div class="media-heading">
+    <h2 id="media-title">相片管理</h2>
+    <form method="dialog"><button class="secondary">關閉</button></form>
+  </div>
+  <p class="hint">此處用於排查問題。刪除相片後無法復原。</p>
+  <div class="toolbar">
+    <div class="tabs" aria-label="相片類別">
+      <button type="button" id="media-originals" aria-pressed="true">上載原相</button>
+      <button type="button" id="media-effects" aria-pressed="false">已生成效果</button>
+    </div>
+    <button type="button" class="secondary" id="media-refresh">更新</button>
+  </div>
+  <p id="media-message" class="message" role="status"></p>
+  <ul class="media-list" id="media-list"></ul>
+</dialog>
+<dialog id="delete-dialog" aria-labelledby="delete-title">
+  <h2 id="delete-title">確認刪除相片</h2>
+  <p id="delete-description"></p>
+  <form class="media-actions" method="dialog">
+    <button class="secondary" value="cancel" autofocus>取消</button>
+    <button class="danger" value="delete">刪除相片</button>
+  </form>
+</dialog>
+</main>
+</body>
+</html>

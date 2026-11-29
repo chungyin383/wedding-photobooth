@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-Hant-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f8f4ed">
+<title>選擇相片效果 · 婚禮相片亭</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/booth.js"></script>
+</head>
+<body class="booth">
+<header class="masthead"><span class="mark" aria-hidden="true">✦</span><span>婚禮相片亭</span></header>
+<main class="booth-layout">
+
+<section id="lookup" class="lookup">
+  <h1>選擇相片效果</h1>
+  <p class="intro">請輸入手機上顯示的三位相片編號。</p>
+  <form id="lookup-form" class="card lookup-card">
+    <label for="code">相片編號</label>
+    <input id="code" class="code-field" inputmode="numeric" pattern="[0-9]{3}" maxlength="3" placeholder="002" autocomplete="off" required>
+    <button class="primary" id="find">查找相片</button>
+    <p id="lookup-message" class="message" role="status"></p>
+  </form>
+</section>
+<section id="styles" hidden>
+  <button class="quiet back" id="new-lookup">‹ 輸入另一個編號</button>
+  <h1>選擇相片效果</h1>
+  <div class="style-layout">
+    <figure class="card original-card"><img id="original" alt="你上載的原始相片"><figcaption>原始相片 <strong id="original-code"></strong></figcaption></figure>
+    <div class="style-controls">
+      <fieldset><legend>選擇一個效果</legend>
+        <label class="effect"><input type="radio" name="effect" value="1" checked><span class="effect-letter" aria-hidden="true">A</span><strong>效果 A</strong></label>
+        <label class="effect"><input type="radio" name="effect" value="2"><span class="effect-letter" aria-hidden="true">B</span><strong>效果 B</strong></label>
+        <label class="effect"><input type="radio" name="effect" value="3"><span class="effect-letter" aria-hidden="true">C</span><strong>效果 C</strong></label>
+      </fieldset>
+      <button class="primary wide" id="generate">生成預覽</button>
+      <p class="hint">首次生成每款效果約需 30 秒。</p>
+      <p id="style-message" class="message" role="status"></p>
+    </div>
+  </div>
+</section>
+<section id="preview" hidden>
+  <h1>列印預覽</h1>
+  <div class="preview-layout">
+    <figure class="print-preview"><img id="composite" alt="上半部為原始相片，下半部為套用效果後的相片"></figure>
+    <div class="preview-actions">
+      <span class="hint">列印編號</span>
+      <output id="preview-code" class="big-code"></output>
+      <p>上半部為原始相片，下半部為套用效果後的相片。</p>
+      <button class="primary wide" id="confirm">確認列印</button>
+      <button class="secondary wide" id="change">返回選擇效果</button>
+      <p id="print-message" class="message" role="status"></p>
+    </div>
+  </div>
+</section>
+<section id="sent" class="card receipt" hidden>
+  <span class="check" aria-hidden="true">✓</span>
+  <h1>已提交列印申請</h1>
+  <p>請向工作人員出示此列印編號。</p>
+  <output class="big-code" id="print-code"></output>
+  <button class="secondary" id="restart">完成</button>
+</section>
+</main>
+</body>
+</html>

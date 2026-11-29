@@ -1,0 +1,1 @@
+{"name":"wedding-photobooth","private":true,"type":"module","scripts":{"build":"node scripts/build.js","dev":"node --env-file-if-exists=.env.local scripts/dev.js","test":"node scripts/build.js && node --test scripts/worker.test.js"}}

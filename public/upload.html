@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-Hant-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f8f4ed">
+<title>上載相片 · 婚禮相片亭</title>
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/upload.js"></script>
+</head>
+<body class="upload">
+<header class="masthead"><span class="mark" aria-hidden="true">✦</span><span>婚禮相片亭</span></header>
+<main class="narrow">
+
+<section id="choose">
+  <h1>上載相片</h1>
+  <p class="intro">選擇並裁剪相片，上載後即可取得相片編號。</p>
+  <label class="picker" id="picker">
+    <input id="file" type="file" accept="image/*" aria-label="選擇相片">
+    <span class="picker-icon" aria-hidden="true">＋</span>
+    <span>選擇相片</span>
+  </label>
+  <div id="editor" class="card" hidden>
+    <canvas id="crop" width="1181" height="874" aria-label="相片裁剪預覽"></canvas>
+    <div class="crop-controls">
+      <p class="hint">拖曳相片以調整位置，使用滑桿縮放。</p>
+      <label class="range"><span>縮放</span><input id="zoom" type="range" min="1" max="3" step=".02" value="1"></label>
+      <p id="crop-quality" class="message crop-quality" role="status"></p>
+      <div class="actions"><button class="secondary" id="replace">更換相片</button><button class="primary" id="submit" aria-describedby="crop-quality">確認上載</button></div>
+    </div>
+  </div>
+  <p id="message" class="message" role="status"></p>
+</section>
+<section id="receipt" class="card receipt" hidden>
+  <span class="check" aria-hidden="true">✓</span>
+  <h1>上載完成</h1>
+  <p>請在相片亭的 iPad 輸入以下編號，以查找你的相片。</p>
+  <output class="big-code" id="upload-code" aria-label="相片編號"></output>
+  <button class="secondary" id="again">上載另一張</button>
+</section>
+</main>
+</body>
+</html>
