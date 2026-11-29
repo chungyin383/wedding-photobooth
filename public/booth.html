@@ -17,7 +17,7 @@
   <p class="intro">請輸入手機上顯示的三位相片編號。</p>
   <form id="lookup-form" class="card lookup-card">
     <label for="code">相片編號</label>
-    <input id="code" class="code-field" inputmode="numeric" pattern="[0-9]{3}" maxlength="3" placeholder="002" autocomplete="off" required>
+    <input id="code" class="code-field" inputmode="numeric" pattern="[0-9]{3}" maxlength="3" autocomplete="off" required>
     <button class="primary" id="find">查找相片</button>
     <p id="lookup-message" class="message" role="status"></p>
   </form>
@@ -33,8 +33,8 @@
         <label class="effect"><input type="radio" name="effect" value="2"><span class="effect-letter" aria-hidden="true">B</span><strong>效果 B</strong></label>
         <label class="effect"><input type="radio" name="effect" value="3"><span class="effect-letter" aria-hidden="true">C</span><strong>效果 C</strong></label>
       </fieldset>
-      <button class="primary wide" id="generate">生成預覽</button>
-      <p class="hint">首次生成每款效果約需 30 秒。</p>
+      <button class="primary wide" id="generate">生成</button>
+      <p class="hint">生成每款效果約需 30 秒。</p>
       <p id="style-message" class="message" role="status"></p>
     </div>
   </div>
@@ -42,11 +42,10 @@
 <section id="preview" hidden>
   <h1>列印預覽</h1>
   <div class="preview-layout">
-    <figure class="print-preview"><img id="composite" alt="上半部為原始相片，下半部為套用效果後的相片"></figure>
+    <figure class="print-preview"><img id="composite"></figure>
     <div class="preview-actions">
       <span class="hint">列印編號</span>
       <output id="preview-code" class="big-code"></output>
-      <p>上半部為原始相片，下半部為套用效果後的相片。</p>
       <button class="primary wide" id="confirm">確認列印</button>
       <button class="secondary wide" id="change">返回選擇效果</button>
       <p id="print-message" class="message" role="status"></p>
