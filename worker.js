@@ -9,6 +9,19 @@ const json = (data, status = 200) => Response.json(data, {status, headers: {'Cac
 const error = (message, status) => json({error: message}, status);
 const loginRequired = () => error('請重新整理頁面，並由工作人員登入。', 401);
 const codeOf = (id) => String(id).padStart(3, '0');
+const activeWrites = new WeakMap();
+
+async function resetPhotobooth(request, env) {
+  if (!await hasSession(request, env, 'admin')) return loginRequired();
+  const body = await request.json().catch(() => null);
+  if (body?.confirmation !== 'RESET' || typeof body.id !== 'string' ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.id)) {
+    return error('請輸入 RESET 確認。', 400);
+  }
+  if (activeWrites.get(env.DB)) return error('有相片工作正在處理，請稍後再試。', 409);
+  env.DB.resetPhotobooth(body.id);
+  return new Response(null, {status:204, headers:{'Cache-Control':'no-store'}});
+}
 
 async function getJpeg(request) {
   if (request.headers.get('Content-Type') !== 'image/jpeg') return null;
@@ -181,9 +194,9 @@ async function api(request, env, url) {
   if (method === 'GET' && path === '/api/prints') {
     if (!await hasSession(request, env, 'admin')) return loginRequired();
     const {results} = await db.prepare(
-      'SELECT upload_id, effect, uploaded_at, printed FROM prints JOIN uploads ON uploads.id = prints.upload_id ORDER BY uploaded_at DESC, upload_id DESC, effect ASC'
+      'SELECT upload_id, effect, uploaded_at, printed, prints.photo_key FROM prints JOIN uploads ON uploads.id = prints.upload_id ORDER BY uploaded_at DESC, upload_id DESC, effect ASC'
     ).all();
-    return json(results.map(row => ({code: formatPrintCode(codeOf(row.upload_id), row.effect), effect: row.effect, uploadedAt: row.uploaded_at, printed: Boolean(row.printed)})));
+    return json(results.map(row => ({id: row.photo_key, code: formatPrintCode(codeOf(row.upload_id), row.effect), effect: row.effect, uploadedAt: row.uploaded_at, printed: Boolean(row.printed)})));
   }
   return error('找不到此頁面。', 404);
 }
@@ -199,7 +212,16 @@ export default {
       return error('無法處理此請求。', 403);
     }
     try {
-      if (path.startsWith('/api/')) return await api(request, env, url);
+      if (request.method === 'POST' && path === '/api/admin/reset') return await resetPhotobooth(request, env);
+      if (path.startsWith('/api/')) {
+        if (request.method === 'GET') return await api(request, env, url);
+        activeWrites.set(env.DB, (activeWrites.get(env.DB) ?? 0) + 1);
+        try {
+          return await api(request, env, url);
+        } finally {
+          activeWrites.set(env.DB, activeWrites.get(env.DB) - 1);
+        }
+      }
       if (role) {
         if (request.method === 'POST') return await handlePassword(request, env, url, role, passwordPage);
         if (request.method !== 'GET') return error('無法處理此請求。', 405);
