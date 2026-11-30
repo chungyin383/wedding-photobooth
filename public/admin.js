@@ -95,7 +95,8 @@ function replaceRows(container, rows) {
 
 function row(order) {
   const path = '/api/prints/' + order.code;
-  const thumbnail = photoPreview(path, path, '列印相片 ' + order.code, 'order-thumb');
+  const key = path + '#' + (order.id ?? order.uploadedAt);
+  const thumbnail = photoPreview(path, key, '列印相片 ' + order.code, 'order-thumb');
   const caption = create('div', '');
   caption.append(create('strong', 'order-code', order.code), create('span', 'order-effect', effects[order.effect]));
   const minutes = create('time', 'order-time', timeFormatter.format(new Date(order.uploadedAt)));
@@ -105,7 +106,7 @@ function row(order) {
   download.addEventListener('click', async () => {
     download.disabled = true;
     try {
-      const blob = await imageBlob(path);
+      const blob = await imageBlob(path, key);
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -331,3 +332,54 @@ function pollQueue() {
 pollQueue();
 setInterval(pollQueue, 4000);
 document.addEventListener('visibilitychange', pollQueue);
+
+const resetDialog = element('reset-dialog');
+const resetConfirmDialog = element('reset-confirm-dialog');
+const resetInput = element('reset-confirmation');
+const resetMessage = element('reset-message');
+const confirmReset = element('confirm-reset');
+const cancelReset = element('cancel-reset');
+let resetId;
+
+element('open-reset').addEventListener('click', () => {
+  resetDialog.returnValue = 'cancel';
+  resetDialog.showModal();
+});
+resetDialog.addEventListener('close', () => {
+  if (resetDialog.returnValue !== 'continue') return;
+  resetId = crypto.randomUUID();
+  resetInput.value = '';
+  confirmReset.disabled = true;
+  resetMessage.textContent = '';
+  resetConfirmDialog.showModal();
+});
+resetInput.addEventListener('input', () => {confirmReset.disabled = resetInput.value !== 'RESET';});
+cancelReset.addEventListener('click', () => resetConfirmDialog.close());
+resetConfirmDialog.addEventListener('cancel', event => {
+  if (cancelReset.disabled) event.preventDefault();
+});
+element('reset-confirm-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (resetInput.value !== 'RESET' || cancelReset.disabled) return;
+  resetInput.disabled = confirmReset.disabled = cancelReset.disabled = true;
+  resetMessage.textContent = '正在清空相片亭資料…';
+  try {
+    await request('/api/admin/reset', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({confirmation:resetInput.value, id:resetId})
+    });
+    refreshVersion++;
+    clearAdminCache();
+    records = [];
+    loaded = true;
+    search.value = '';
+    printed = false;
+    render();
+    message.textContent = '已清空相片亭資料，下一張相片編號為 001。';
+    resetConfirmDialog.close();
+  } catch (error) {
+    resetMessage.textContent = error.message;
+  } finally {
+    resetInput.disabled = confirmReset.disabled = cancelReset.disabled = false;
+  }
+});

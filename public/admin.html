@@ -16,6 +16,7 @@
   <details>
     <summary>進階工具</summary>
     <button class="secondary" id="open-media" type="button">相片管理</button>
+    <button class="secondary" id="open-reset" type="button">清空相片亭資料</button>
   </details>
 </aside>
 <div class="admin-queue">
@@ -64,6 +65,26 @@
   <form class="media-actions" method="dialog">
     <button class="secondary" value="cancel" autofocus>取消</button>
     <button class="danger" value="delete">刪除相片</button>
+  </form>
+</dialog>
+<dialog id="reset-dialog" aria-labelledby="reset-title">
+  <h2 id="reset-title">清空相片亭資料</h2>
+  <p>此操作會永久刪除所有上載原相、生成效果、合成相片及列印紀錄。下一張相片會由 001 開始編號。</p>
+  <form class="media-actions" method="dialog">
+    <button class="secondary" value="cancel" autofocus>取消</button>
+    <button class="danger" value="continue">繼續</button>
+  </form>
+</dialog>
+<dialog id="reset-confirm-dialog" aria-labelledby="reset-confirm-title">
+  <h2 id="reset-confirm-title">最後確認</h2>
+  <form id="reset-confirm-form">
+    <label for="reset-confirmation">輸入 RESET 確認永久清空</label>
+    <input id="reset-confirmation" type="text" maxlength="5" autocomplete="off" spellcheck="false" autofocus required>
+    <p class="message" id="reset-message" role="status"></p>
+    <div class="media-actions">
+      <button class="secondary" id="cancel-reset" type="button">取消</button>
+      <button class="danger" id="confirm-reset" type="submit" disabled>永久清空</button>
+    </div>
   </form>
 </dialog>
 </main>
