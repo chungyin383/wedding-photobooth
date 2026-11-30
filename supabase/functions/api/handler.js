@@ -161,6 +161,63 @@ async function rpc(env, name, args) {
   });
 }
 
+async function withPhotoWrite(env, write) {
+  const id = crypto.randomUUID();
+  if (await rpc(env, "photobooth_begin_write", {p_id: id}) !== true) {
+    return error("相片亭正重設資料，請稍後再試。", 409);
+  }
+  try {
+    return await write();
+  } finally {
+    try {
+      await rpc(env, "photobooth_end_write", {p_id: id});
+    } catch (failure) {
+      console.error("Photo write lease could not be released", id, failure);
+    }
+  }
+}
+
+async function resetPhotobooth(request, env) {
+  if (!await requireRole(request, env, "admin")) return loginRequired();
+  const bytes = await readLimited(request, 128);
+  const body = bytes && await new Response(bytes).json().catch(() => null);
+  if (body?.confirmation !== "RESET" || typeof body.id !== "string" ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.id)) {
+    return error("請輸入 RESET 確認。", 400);
+  }
+  const id = body.id;
+  const done = () => new Response(null, {status: 204, headers: {"Cache-Control": "no-store"}});
+  const started = await rpc(env, "photobooth_start_reset", {p_id: id});
+  if (started === "completed") return done();
+  if (started !== "started") {
+    return error("有相片工作或另一項重設正在處理，請稍後再試。", 409);
+  }
+  try {
+    let previousBatch;
+    for (;;) {
+      const paths = await rpc(env, "photobooth_reset_files", {p_id: id});
+      if (!Array.isArray(paths)) throw new Error("Reset lease unavailable");
+      if (!paths.length) break;
+      const batch = JSON.stringify(paths);
+      if (batch === previousBatch) throw new Error("Storage cleanup made no progress");
+      await removePhotos(env, paths);
+      previousBatch = batch;
+    }
+    if (await rpc(env, "photobooth_finish_reset", {p_id: id, p_complete: true}) !== true) {
+      throw new Error("Reset could not be finalized");
+    }
+    return done();
+  } catch (failure) {
+    console.error("Photo booth reset needs retry", id, failure);
+    try {
+      await rpc(env, "photobooth_finish_reset", {p_id: id, p_complete: false});
+    } catch (releaseFailure) {
+      console.error("Reset lease could not be released", id, releaseFailure);
+    }
+    return error("重設未完成。請再次重設以完成清理。", 503);
+  }
+}
+
 function storageObjectUrl(env, path) {
   return new URL(`/storage/v1/object/${bucket}/${encodeURIComponent(path)}`, env.SUPABASE_URL);
 }
@@ -177,16 +234,20 @@ async function putPhoto(env, path, bytes) {
 async function deletePhoto(env, path) {
   if (!path) return;
   try {
-    const response = await fetch(new URL("/storage/v1/object/" + bucket, env.SUPABASE_URL), {
-      method: "DELETE",
-      headers: serviceHeaders(env, {"Content-Type": "application/json"}),
-      body: JSON.stringify({prefixes: [path]}),
-    });
-    if (!response.ok) throw new Error(`Storage returned ${response.status}`);
+    await removePhotos(env, [path]);
   } catch (failure) {
     console.error("Storage cleanup failed for object", path, failure);
     throw new ApiError("未能刪除相片檔案，請聯絡工作人員。", 503);
   }
+}
+
+async function removePhotos(env, paths) {
+  const response = await fetch(new URL("/storage/v1/object/" + bucket, env.SUPABASE_URL), {
+    method: "DELETE",
+    headers: serviceHeaders(env, {"Content-Type": "application/json"}),
+    body: JSON.stringify({prefixes: paths}),
+  });
+  if (!response.ok) throw new Error(`Storage returned ${response.status}`);
 }
 
 async function readPhoto(env, path) {
@@ -292,7 +353,6 @@ function generationResponse(generation, code) {
 }
 
 async function generation(request, env, url, order) {
-  if (!await requireRole(request, env, "booth")) return loginRequired();
   const claim = await rpc(env, "photobooth_claim_generation", {
     p_code: order.photoCode,
     p_effect: order.effect,
@@ -378,7 +438,6 @@ async function uploadImage(request, env, code) {
 }
 
 async function confirmPrint(request, env, order) {
-  if (!await requireRole(request, env, "booth")) return loginRequired();
   if (request.headers.get("Content-Type") !== "image/jpeg") return error("相片格式無效或檔案太大。", 400);
   const bytes = await readLimited(request, maxBytes);
   if (!bytes || !isJpeg(bytes)) return error("相片格式無效或檔案太大。", 400);
@@ -421,8 +480,9 @@ async function printImage(request, env, url, code) {
 
 async function printQueue(request, env) {
   if (!await requireRole(request, env, "admin")) return loginRequired();
-  const rows = await rest(env, "photobooth_prints?select=code,effect,uploaded_at,printed&order=uploaded_at.desc,code.asc");
+  const rows = await rest(env, "photobooth_prints?select=id,code,effect,uploaded_at,printed&order=uploaded_at.desc,code.asc");
   return json((rows || []).map((row) => ({
+    id: row.id,
     code: row.code,
     effect: row.effect,
     uploadedAt: row.uploaded_at,
@@ -431,7 +491,6 @@ async function printQueue(request, env) {
 }
 
 async function updatePrint(request, env, code) {
-  if (!await requireRole(request, env, "admin")) return loginRequired();
   const bytes = await readLimited(request, 4096);
   let body = null;
   try {
@@ -445,7 +504,6 @@ async function updatePrint(request, env, code) {
 }
 
 async function photoManagement(request, env, path) {
-  if (!await requireRole(request, env, "admin")) return loginRequired();
   const match = /^\/api\/media\/(originals|effects)(?:\/([A-C]?\d{3}))?$/.exec(path);
   if (!match) return error("找不到此頁面。", 404);
   const [, collection, code] = match;
@@ -490,12 +548,20 @@ async function photoManagement(request, env, path) {
 async function api(request, env, url, path) {
   const method = request.method;
   if (path === "/api/login" && method === "POST") return login(request, env);
-  if (path.startsWith("/api/media/")) return photoManagement(request, env, path);
+  if (path === "/api/admin/reset" && method === "POST") return resetPhotobooth(request, env);
+  if (path.startsWith("/api/media/")) {
+    if (!await requireRole(request, env, "admin")) return loginRequired();
+    if (method === "DELETE") return withPhotoWrite(env, () => photoManagement(request, env, path));
+    return photoManagement(request, env, path);
+  }
   const generationMatch = path.startsWith("/api/generations/")
     ? generationCode(path.slice("/api/generations/".length))
     : null;
-  if (generationMatch && ["GET", "POST"].includes(method)) return generation(request, env, url, generationMatch);
-  if (method === "POST" && path === "/api/uploads") return upload(request, env);
+  if (generationMatch && ["GET", "POST"].includes(method)) {
+    if (!await requireRole(request, env, "booth")) return loginRequired();
+    return withPhotoWrite(env, () => generation(request, env, url, generationMatch));
+  }
+  if (method === "POST" && path === "/api/uploads") return withPhotoWrite(env, () => upload(request, env));
   const originalMatch = /^\/api\/uploads\/(\d{3})$/.exec(path);
   if (method === "GET" && originalMatch) return uploadImage(request, env, originalMatch[1]);
   if (method === "GET" && path === "/api/prints") return printQueue(request, env);
@@ -503,9 +569,15 @@ async function api(request, env, url, path) {
   const order = generationCode(printPath);
   if (order) {
     const code = formatPrintCode(order.photoCode, order.effect);
-    if (method === "POST") return confirmPrint(request, env, order);
+    if (method === "POST") {
+      if (!await requireRole(request, env, "booth")) return loginRequired();
+      return withPhotoWrite(env, () => confirmPrint(request, env, order));
+    }
     if (method === "GET") return printImage(request, env, url, code);
-    if (method === "PATCH") return updatePrint(request, env, code);
+    if (method === "PATCH") {
+      if (!await requireRole(request, env, "admin")) return loginRequired();
+      return withPhotoWrite(env, () => updatePrint(request, env, code));
+    }
   }
   return error("找不到此頁面。", 404);
 }
