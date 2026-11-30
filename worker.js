@@ -93,8 +93,8 @@ async function photoManagement(request, env, path) {
       const {results} = await db.prepare('SELECT id, uploaded_at FROM uploads WHERE deleted = 0 ORDER BY id DESC').all();
       return json(results.map(row => ({code: codeOf(row.id), at: row.uploaded_at, ready: true})));
     }
-    const {results} = await db.prepare('SELECT upload_id, effect, ready_at FROM generations ORDER BY ready_at DESC').all();
-    return json(results.map(row => ({code: formatPrintCode(codeOf(row.upload_id), row.effect), ready: row.ready_at <= Date.now()})));
+    const {results} = await db.prepare('SELECT photo_key, upload_id, effect, ready_at FROM generations ORDER BY ready_at DESC').all();
+    return json(results.map(row => ({code: formatPrintCode(codeOf(row.upload_id), row.effect), id: row.photo_key, ready: row.ready_at <= Date.now()})));
   }
   const order = code && !originals && parsePrintCode(code);
   if ((!order && !originals) || (originals && !/^\d{3}$/.test(code ?? ''))) return error('找不到此相片。', 404);
