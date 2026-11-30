@@ -10,7 +10,7 @@
 </head>
 <body class="admin">
 <header class="masthead"><span class="mark" aria-hidden="true">✦</span><span>Wedding Photobooth</span></header>
-<main class="admin-layout">
+<main class="admin-layout" hidden>
 <div class="admin-workspace">
 <aside class="admin-sidebar" aria-label="管理選單">
   <details>
@@ -32,7 +32,7 @@
     </div>
     <label class="search-label"><span class="sr-only">搜尋編號</span><input id="search" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="4" placeholder="搜尋編號（如 A002 或 002）"></label>
     <label class="sort-label"><span class="sr-only">排序</span><select id="sort"><option value="new">上載時間（最新）</option><option value="old">上載時間（最早）</option><option value="code">列印編號（升序）</option></select></label>
-    <button class="secondary" id="refresh">更新</button>
+    <button type="button" class="secondary" id="refresh">更新</button>
   </div>
   <p id="queue-message" class="message" role="status"></p>
   <div class="card queue">

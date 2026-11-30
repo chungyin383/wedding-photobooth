@@ -6,6 +6,7 @@ const search = element('search');
 const sort = element('sort');
 const orders = element('orders');
 const message = element('queue-message');
+const refreshButton = element('refresh');
 const busy = new Set();
 const timeFormatter = new Intl.DateTimeFormat('zh-HK', {
   timeZone:'Asia/Hong_Kong', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
@@ -14,27 +15,19 @@ let records = [];
 let printed = false;
 let loaded = false;
 let refreshVersion = 0;
-const queueImages = new Set();
-const mediaImages = new Set();
-
-function clearImages(images) {
-  for (const url of images) URL.revokeObjectURL(url);
-  images.clear();
-}
-
-async function setImage(image, path, images, errorTarget) {
-  try {
-    const url = URL.createObjectURL(await (await request(path)).blob());
-    if (!image.isConnected) {
-      URL.revokeObjectURL(url);
-      return;
-    }
-    images.add(url);
-    image.src = url;
-  } catch (failure) {
-    if (image.isConnected) errorTarget.textContent = failure.message;
+let queueRequest;
+const imageCache = new Map();
+const imageRequests = new Map();
+const imageCacheLimit = 48 * 1024 * 1024;
+let imageCacheBytes = 0;
+const previewLoads = new WeakMap();
+const previewObserver = new IntersectionObserver(entries => {
+  for (const {target, isIntersecting} of entries) {
+    if (!isIntersecting || !target.isConnected) continue;
+    previewObserver.unobserve(target);
+    void previewLoads.get(target)();
   }
-}
+}, {rootMargin:'160px'});
 
 function create(tag, className, content) {
   const node = document.createElement(tag);
@@ -43,11 +36,66 @@ function create(tag, className, content) {
   return node;
 }
 
+function forgetImage(key) {
+  const image = imageCache.get(key);
+  if (image) imageCacheBytes -= image.size;
+  imageCache.delete(key);
+}
+
+function imageBlob(path, key = path) {
+  const cached = imageCache.get(key);
+  if (cached) {
+    imageCache.delete(key);
+    imageCache.set(key, cached);
+    return Promise.resolve(cached);
+  }
+  if (imageRequests.has(key)) return imageRequests.get(key);
+  const pending = request(path).then(response => response.blob()).then(blob => {
+    if (imageRequests.get(key) === pending && blob.size <= imageCacheLimit) {
+      while (imageCacheBytes + blob.size > imageCacheLimit) forgetImage(imageCache.keys().next().value);
+      imageCache.set(key, blob);
+      imageCacheBytes += blob.size;
+    }
+    return blob;
+  }).finally(() => {
+    if (imageRequests.get(key) === pending) imageRequests.delete(key);
+  });
+  imageRequests.set(key, pending);
+  return pending;
+}
+
+function photoPreview(path, key, alt, className = '') {
+  const preview = create('div', ('photo-preview ' + className).trim(), '載入中…');
+  previewLoads.set(preview, async () => {
+    let blob, url;
+    try {
+      blob = await imageBlob(path, key);
+      if (!preview.isConnected) return;
+      const image = create('img', '');
+      image.alt = alt;
+      url = URL.createObjectURL(blob);
+      image.src = url;
+      await image.decode();
+      if (preview.isConnected) preview.replaceChildren(image);
+    } catch {
+      if (blob && imageCache.get(key) === blob) forgetImage(key);
+      if (preview.isConnected) preview.textContent = '載入失敗';
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+    }
+  });
+  previewObserver.observe(preview);
+  return preview;
+}
+
+function replaceRows(container, rows) {
+  for (const preview of container.querySelectorAll('.photo-preview')) previewObserver.unobserve(preview);
+  container.replaceChildren(...rows);
+}
+
 function row(order) {
   const path = '/api/prints/' + order.code;
-  const thumbnail = create('img', 'order-thumb');
-  thumbnail.alt = '列印相片 ' + order.code;
-  thumbnail.loading = 'lazy';
+  const thumbnail = photoPreview(path, path, '列印相片 ' + order.code, 'order-thumb');
   const caption = create('div', '');
   caption.append(create('strong', 'order-code', order.code), create('span', 'order-effect', effects[order.effect]));
   const minutes = create('time', 'order-time', timeFormatter.format(new Date(order.uploadedAt)));
@@ -57,7 +105,7 @@ function row(order) {
   download.addEventListener('click', async () => {
     download.disabled = true;
     try {
-      const blob = await (await request(path + '?download=1')).blob();
+      const blob = await imageBlob(path);
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -81,6 +129,7 @@ function row(order) {
         method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify({printed:!order.printed})
       });
       refreshVersion++;
+      busy.delete(order.code);
       records = records.map(item => item.code === order.code ? {...item, printed:!order.printed} : item);
       render();
       message.textContent = order.code + (order.printed ? ' 已改為待列印。' : ' 已標記為已列印。');
@@ -95,12 +144,11 @@ function row(order) {
   actions.append(download, button);
   const wrapper = create('div', 'queue-row');
   wrapper.append(thumbnail, caption, minutes, actions);
-  queueMicrotask(() => setImage(thumbnail, path, queueImages, message));
   return wrapper;
 }
 
 function render() {
-  if (!loaded) return;
+  if (!loaded || mediaDialog.open) return;
   element('pending-count').value = records.filter(order => !order.printed).length + ' 張待列印';
   element('pending').setAttribute('aria-pressed', String(!printed));
   element('printed').setAttribute('aria-pressed', String(printed));
@@ -117,25 +165,39 @@ function render() {
   const signature = matching.length ? JSON.stringify(matching) : emptyMessage;
   if (orders.dataset.signature === signature) return;
   orders.dataset.signature = signature;
-  clearImages(queueImages);
-  orders.replaceChildren(...(matching.length ? matching.map(row) : [
+  replaceRows(orders, matching.length ? matching.map(row) : [
     create('p', 'empty', emptyMessage)
-  ]));
+  ]);
 }
 
-async function refresh() {
-  const version = ++refreshVersion;
+async function refresh(manual = false) {
+  if (queueRequest && !manual) return;
+  if (manual) {
+    refreshButton.disabled = true;
+    queueRequest?.abort();
+    clearAdminCache();
+  }
+  const controller = new AbortController();
+  queueRequest = controller;
+  const version = refreshVersion;
   try {
-    const response = await request('/api/prints');
+    const response = await request('/api/prints', {signal:controller.signal});
     const data = await response.json();
-    if (version !== refreshVersion) return;
+    if (controller.signal.aborted || version !== refreshVersion) return;
     records = data;
     loaded = true;
     render();
+    if (message.dataset.refreshError === message.textContent) message.textContent = '';
+    delete message.dataset.refreshError;
   } catch (failure) {
-    if (version !== refreshVersion) return;
+    if (controller.signal.aborted || version !== refreshVersion) return;
     if (!loaded) orders.replaceChildren(create('p', 'empty', '載入失敗，請按「更新」重試。'));
-    message.textContent = failure.message;
+    message.dataset.refreshError = message.textContent = failure.message;
+  } finally {
+    if (queueRequest === controller) {
+      queueRequest = null;
+      refreshButton.disabled = false;
+    }
   }
 }
 
@@ -144,32 +206,33 @@ search.addEventListener('input', () => {
   render();
 });
 sort.addEventListener('change', render);
-element('refresh').addEventListener('click', refresh);
+refreshButton.addEventListener('click', () => refresh(true));
 element('pending').addEventListener('click', () => {printed = false; render();});
 element('printed').addEventListener('click', () => {printed = true; render();});
-refresh();
-setInterval(refresh, 4000);
 
 const mediaDialog = element('media-dialog');
 const deleteDialog = element('delete-dialog');
 const mediaList = element('media-list');
 const mediaMessage = element('media-message');
+const mediaRefresh = element('media-refresh');
 let collection = 'originals';
-let mediaVersion = 0;
+const media = {originals:{}, effects:{}};
 let pendingDelete;
 
-function mediaItem(image) {
+function clearAdminCache() {
+  imageCache.clear();
+  imageRequests.clear();
+  imageCacheBytes = 0;
+  media.originals = {};
+  media.effects = {};
+  delete orders.dataset.signature;
+}
+
+function mediaItem(image, kind) {
   const item = document.createElement('li');
-  const path = '/api/media/' + collection + '/' + image.code;
-  const preview = image.ready ? document.createElement('img') : document.createElement('span');
-  if (image.ready) {
-    preview.alt = image.code;
-    preview.loading = 'lazy';
-    queueMicrotask(() => setImage(preview, path, mediaImages, mediaMessage));
-  } else {
-    preview.className = 'media-placeholder';
-    preview.textContent = '生成中';
-  }
+  const path = '/api/media/' + kind + '/' + image.code;
+  const key = path + '#' + (image.id ?? image.at ?? '');
+  const preview = image.ready ? photoPreview(path, key, image.code) : create('span', 'media-placeholder', '生成中');
   const code = document.createElement('strong');
   code.textContent = image.code;
   const button = document.createElement('button');
@@ -178,8 +241,8 @@ function mediaItem(image) {
   button.textContent = '刪除';
   button.setAttribute('aria-label', '刪除相片 ' + image.code);
   button.addEventListener('click', () => {
-    pendingDelete = {path, code: image.code};
-    element('delete-description').textContent = collection === 'originals'
+    pendingDelete = {path, key, kind, code: image.code};
+    element('delete-description').textContent = kind === 'originals'
       ? '刪除原相 ' + image.code + ' 後，相片亭將無法查找此原相。已生成的效果和列印工作會保留。'
       : '刪除效果 ' + image.code + ' 後，仍有原相的賓客可以重新取得此效果。列印工作會保留。';
     deleteDialog.returnValue = 'cancel';
@@ -189,36 +252,59 @@ function mediaItem(image) {
   return item;
 }
 
-async function loadMedia(kind = collection) {
+function renderMedia() {
+  if (!mediaDialog.open) return;
+  const {images, error, notice, pending} = media[collection];
+  mediaRefresh.disabled = Boolean(pending);
+  const signature = JSON.stringify([collection, images]);
+  if (mediaList.dataset.signature !== signature) {
+    mediaList.dataset.signature = signature;
+    replaceRows(mediaList, images?.map(image => mediaItem(image, collection)) ?? []);
+  }
+  mediaMessage.textContent = error || notice || (images ? (images.length ? '' : '暫無相片。') : '載入中…');
+}
+
+function showMedia(kind) {
   collection = kind;
-  const version = ++mediaVersion;
   element('media-originals').setAttribute('aria-pressed', String(kind === 'originals'));
   element('media-effects').setAttribute('aria-pressed', String(kind === 'effects'));
-  clearImages(mediaImages);
-  mediaList.replaceChildren();
-  mediaMessage.textContent = '載入中…';
-  try {
-    const response = await request('/api/media/' + kind);
-    const images = await response.json();
-    if (version !== mediaVersion) return;
-    mediaList.replaceChildren(...images.map(mediaItem));
-    mediaMessage.textContent = images.length ? '' : '暫無相片。';
-  } catch (error) {
-    if (version === mediaVersion) mediaMessage.textContent = error.message;
-  }
+  renderMedia();
+  if (!media[kind].images) void refreshMedia(kind);
+}
+
+function refreshMedia(kind = collection) {
+  const state = media[kind];
+  if (state.pending) return state.pending;
+  const previous = state.images;
+  state.pending = request('/api/media/' + kind).then(response => response.json()).then(images => {
+    if (state.images !== previous) return;
+    state.images = images;
+    state.error = '';
+  }).catch(error => {
+    if (state.images === previous) state.error = error.message;
+  }).finally(() => {
+    state.pending = null;
+    if (kind === collection && media[kind] === state) renderMedia();
+  });
+  if (kind === collection) renderMedia();
+  return state.pending;
 }
 
 element('open-media').addEventListener('click', () => {
   mediaDialog.showModal();
-  void loadMedia('originals');
+  showMedia('originals');
 });
-element('media-originals').addEventListener('click', () => loadMedia('originals'));
-element('media-effects').addEventListener('click', () => loadMedia('effects'));
-element('media-refresh').addEventListener('click', () => loadMedia());
+element('media-originals').addEventListener('click', () => showMedia('originals'));
+element('media-effects').addEventListener('click', () => showMedia('effects'));
+mediaRefresh.addEventListener('click', () => {
+  clearAdminCache();
+  void refreshMedia();
+});
 mediaDialog.addEventListener('close', () => {
-  mediaVersion++;
-  mediaList.replaceChildren();
-  clearImages(mediaImages);
+  replaceRows(mediaList, []);
+  delete mediaList.dataset.signature;
+  for (const state of Object.values(media)) state.notice = '';
+  render();
 });
 deleteDialog.addEventListener('close', async () => {
   const selected = pendingDelete;
@@ -226,9 +312,22 @@ deleteDialog.addEventListener('close', async () => {
   if (!selected || deleteDialog.returnValue !== 'delete') return;
   try {
     await request(selected.path, {method:'DELETE'});
-    await loadMedia();
-    if (mediaDialog.open) mediaMessage.textContent = '已刪除 ' + selected.code + '。';
+    forgetImage(selected.key);
+    imageRequests.delete(selected.key);
+    const state = media[selected.kind];
+    state.images = state.images?.filter(image => image.code !== selected.code) ?? [];
+    state.error = '';
+    state.notice = '已刪除 ' + selected.code + '。';
   } catch (error) {
-    if (mediaDialog.open) mediaMessage.textContent = error.message;
+    media[selected.kind].notice = error.message;
   }
+  if (selected.kind === collection) renderMedia();
 });
+
+function pollQueue() {
+  if (!document.hidden) void refresh();
+}
+
+pollQueue();
+setInterval(pollQueue, 4000);
+document.addEventListener('visibilitychange', pollQueue);

@@ -454,9 +454,10 @@ async function photoManagement(request, env, path) {
       const rows = await rest(env, "photobooth_uploads?select=code,uploaded_at&deleted_at=is.null&order=code.desc");
       return json((rows || []).map((row) => ({code: row.code, at: row.uploaded_at, ready: true})));
     }
-    const rows = await rest(env, "photobooth_generations?select=upload_code,effect,status,ready_at&order=created_at.desc");
+    const rows = await rest(env, "photobooth_generations?select=id,upload_code,effect,status,ready_at&order=created_at.desc");
     return json((rows || []).map((row) => ({
       code: formatPrintCode(row.upload_code, row.effect),
+      id: row.id,
       ready: row.status === "ready" && new Date(row.ready_at).getTime() <= Date.now(),
     })));
   }
