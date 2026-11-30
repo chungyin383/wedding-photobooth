@@ -108,7 +108,7 @@ function isAllowedOrigin(origin, configured) {
 function corsHeaders(request, env) {
   const origin = request.headers.get("Origin");
   const headers = {
-    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "apikey, authorization, content-type, x-generation-id",
     "Access-Control-Max-Age": "600",
     "Vary": "Origin",
@@ -372,7 +372,10 @@ async function generation(request, env, url, order) {
       await putPhoto(env, path, result);
       completionStarted = true;
       const completed = await rpc(env, "photobooth_complete_generation", {p_id: current.id});
-      if (!completed) throw new ApiError("暫時未能完成，請再試一次。", 503);
+      if (!completed) {
+        await deletePhoto(env, path);
+        return error("此效果已更新，請重新選擇效果。", 409);
+      }
       current = completed;
     } catch (failure) {
       if (!completionStarted) {
@@ -503,7 +506,32 @@ async function updatePrint(request, env, code) {
   return result?.found ? json({printed: result.printed}) : error("找不到此列印編號。", 404);
 }
 
-async function photoManagement(request, env, path) {
+async function saveManualEffect(request, env, order) {
+  if (request.headers.get("Content-Type") !== "image/jpeg") return error("相片格式無效或檔案太大。", 400);
+  const bytes = await readLimited(request, maxBytes);
+  if (!bytes || !isJpeg(bytes)) return error("相片格式無效或檔案太大。", 400);
+  const id = crypto.randomUUID();
+  const path = `${id}.jpg`;
+  await putPhoto(env, path, bytes);
+  // Keep the new file if the database response is lost after commit.
+  const result = await rpc(env, "photobooth_save_manual_effect", {
+    p_code: order.photoCode, p_effect: order.effect, p_id: id, p_storage_path: path,
+  });
+  if (result?.found === false) {
+    await deletePhoto(env, path);
+    return error("找不到原相，請確認相片編號。", 404);
+  }
+  if (result?.found !== true) return error("暫時未能完成，請再試一次。", 502);
+  try {
+    await deletePhoto(env, result.previous_path);
+  } catch {
+    // The replacement is already committed. deletePhoto logs the file for cleanup.
+  }
+  return json({code: formatPrintCode(order.photoCode, order.effect), id, ready: true});
+}
+
+async function photoManagement(request, env, url) {
+  const path = normalizedPath(url.pathname);
   const match = /^\/api\/media\/(originals|effects)(?:\/([A-C]?\d{3}))?$/.exec(path);
   if (!match) return error("找不到此頁面。", 404);
   const [, collection, code] = match;
@@ -524,6 +552,7 @@ async function photoManagement(request, env, path) {
   if ((collection === "effects" && !order) || (collection === "originals" && !parseCode(code))) {
     return error("找不到此相片。", 404);
   }
+  if (request.method === "PUT" && order) return saveManualEffect(request, env, order);
   if (request.method === "DELETE") {
     const result = collection === "originals"
       ? await rpc(env, "photobooth_delete_upload", {p_code: code})
@@ -542,7 +571,8 @@ async function photoManagement(request, env, path) {
       (row.status !== "ready" || new Date(row.ready_at).getTime() > Date.now())) {
     return error("相片仍在生成中。", 409);
   }
-  return jpegResponse(await readPhoto(env, row.storage_path));
+  return jpegResponse(await readPhoto(env, row.storage_path),
+    collection === "originals" && url.searchParams.has("download") ? `${code}.jpg` : null);
 }
 
 async function api(request, env, url, path) {
@@ -551,8 +581,8 @@ async function api(request, env, url, path) {
   if (path === "/api/admin/reset" && method === "POST") return resetPhotobooth(request, env);
   if (path.startsWith("/api/media/")) {
     if (!await requireRole(request, env, "admin")) return loginRequired();
-    if (method === "DELETE") return withPhotoWrite(env, () => photoManagement(request, env, path));
-    return photoManagement(request, env, path);
+    if (method === "DELETE" || method === "PUT") return withPhotoWrite(env, () => photoManagement(request, env, url));
+    return photoManagement(request, env, url);
   }
   const generationMatch = path.startsWith("/api/generations/")
     ? generationCode(path.slice("/api/generations/".length))
