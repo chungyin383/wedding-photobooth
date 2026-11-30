@@ -1,6 +1,6 @@
 # Wedding Photobooth
 
-The three Traditional Chinese pages use GitHub Pages for the interface and Supabase for the database, private photo storage and server functions. The current effect provider is a **mock**: it stores a copy of the original and makes it available after about 30 seconds. It does not call OpenAI.
+The three Traditional Chinese pages use GitHub Pages for the interface and Supabase for the database, private photo storage and server functions. The deployed Supabase function uses OpenAI to edit guest photos when the booth operator requests an effect. The local prototype uses a mock.
 
 Read [PRODUCT_SPEC.md](PRODUCT_SPEC.md) for the image dimensions, access rules and event workflow.
 
@@ -32,6 +32,7 @@ These steps create a new, empty event database; do not apply them to an existing
    |---|---|
    | `PASSWORD` | A strong shared booth/admin password, known only to trusted staff |
    | `SESSION_SECRET` | A long random secret, different from the password |
+   | `OPENAI_API_KEY` | A key from the OpenAI API project with image-editing access and API billing |
    | `CORS_ORIGIN` | Exact Pages origin, for example `https://YOUR-USERNAME.github.io` (no repository path or trailing slash) |
 
    Generate a random secret locally with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`, and paste it into the dashboard, not source control. Supabase supplies `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` to Edge Functions automatically. The shared password and signing secret must remain server-only.
@@ -67,6 +68,8 @@ Before the event, test the deployed system on the actual phone, iPads and printe
 
 The images are private, but the QR upload page is public. Tell guests how their photos will be used and retained; monitor Supabase storage and bandwidth, and delete event data when it is no longer needed. Check Supabase plan limits and project availability before the event.
 
-## OpenAI later
+## OpenAI generation
 
-The fake provider is intentional: it returns an OpenAI-like `data[0].b64_json` response containing the original image, while the app polls the saved job and displays a simulated 30-second countdown. Complete the deployed mock and device checks above before enabling a real provider. OpenAI image APIs can return image data and support optional streaming of partial images; streaming is not required for this app's polling UI and should not be treated as a guaranteed completion-time estimate. A real integration needs server-side credentials, a persistent job, timeout/recovery handling, and an atomic claim before any billable request. See the [OpenAI image generation guide](https://developers.openai.com/api/docs/guides/tools-image-generation).
+The booth offers watercolor (A), retro pop art (B), and black-and-white film (C). Supabase claims each effect before calling the OpenAI Image Edit API with the selected photo. The booth displays progress until the stored JPEG is available. If generation fails, review the Edge Function log for the upstream status, error code and request ID. Staff can download the original and upload an effect through **進階工具 → 相片管理**.
+
+Check the [OpenAI API supported locations](https://help.openai.com/en/articles/7947663-chatgpt-and-openai-api-supported-countries-and-territories) when planning where to use the booth.
