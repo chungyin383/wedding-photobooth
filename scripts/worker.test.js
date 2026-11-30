@@ -150,6 +150,22 @@ test('originals and every completed effect are stored while only confirmed print
   assert.equal((await asAdmin('/api/prints/B001', {method:'PATCH', headers:{'Content-Type':'application/json'}, body:'{"printed":true}'})).status, 200);
   assert.equal((await queue())[0].printed, true);
 
+  const manual = (code, sendAs = asAdmin) => sendAs('/api/media/effects/' + code, {method:'PUT', headers, body:jpeg});
+  const original = await asAdmin('/api/media/originals/001?download=1');
+  assert.equal(original.headers.get('Content-Disposition'), 'attachment; filename="001.jpg"');
+  assert.deepEqual(new Uint8Array(await original.arrayBuffer()), jpeg);
+  assert.equal((await manual('B001', asBooth)).status, 401);
+  assert.equal((await manual('C999')).status, 404);
+  const added = await (await manual('C001')).json();
+  assert.equal((await generate('C001')).id, added.id);
+  const replaced = await (await manual('B001')).json();
+  assert.notEqual(replaced.id, b.id);
+  assert.equal((await generate('B001')).id, replaced.id);
+  assert.equal((await confirm('B001', b.id)).status, 409);
+  assert.equal(await env.BUCKET.get(b.id), null);
+  assert.deepEqual(new Uint8Array(await (await asAdmin('/api/prints/B001')).arrayBuffer()), jpeg);
+  assert.equal((await asAdmin('/api/media/effects/C001', {method:'DELETE'})).status, 204);
+
   assert.equal((await asAdmin('/api/media/effects/A001', {method:'DELETE'})).status, 204);
   assert.equal((await confirm('A001', a.id)).status, 409);
   const replacement = await generate('A001');
