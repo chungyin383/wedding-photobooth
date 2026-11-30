@@ -97,12 +97,16 @@ test("login issues independent role bearer tokens and enforces CORS and apikey",
   assert.equal(missingApiKey.status, 401);
 });
 
-test("mock generation is reused, delayed 30 seconds, and confirmed snapshots survive deletion", async () => {
+test("mock and OpenAI generations, manual effects, and confirmed snapshots", async () => {
   const savedFetch = globalThis.fetch;
   const uploads = [];
   const generations = new Map();
   const prints = new Map();
   const files = new Map();
+  const openAIKey = "sk-fake-secret";
+  const openAICalls = [];
+  const background = [];
+  const leases = new Set();
   let nextCode = 1;
   let resetPending = false;
   let storageUnavailable = false;
@@ -113,6 +117,15 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
 
   globalThis.fetch = async (input, options = {}) => {
     const url = new URL(input);
+    if (url.href === "https://api.openai.com/v1/images/edits") {
+      assert.equal(options.headers.Authorization, `Bearer ${openAIKey}`);
+      assert.equal(options.body.get("model"), "gpt-image-2.5-flare");
+      assert.equal(options.body.get("output_format"), "jpeg");
+      assert.equal(options.body.get("image").type, "image/jpeg");
+      const {promise, resolve} = Promise.withResolvers();
+      openAICalls.push(resolve);
+      return promise;
+    }
     if (url.pathname.startsWith("/storage/v1/object/sign/photobooth-private/") && options.method === "POST") {
       const path = decodeURIComponent(url.pathname.split("/").at(-1));
       if (!files.has(path)) return response({message: "not found"}, 404);
@@ -136,8 +149,15 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
     if (url.pathname.startsWith("/rest/v1/rpc/")) {
       const name = url.pathname.split("/").at(-1);
       const args = JSON.parse(options.body);
-      if (name === "photobooth_begin_write") return response(!resetPending);
-      if (name === "photobooth_end_write") return response(null);
+      if (name === "photobooth_begin_write") {
+        if (resetPending) return response(false);
+        leases.add(args.p_id);
+        return response(true);
+      }
+      if (name === "photobooth_end_write") {
+        leases.delete(args.p_id);
+        return response(null);
+      }
       if (name === "photobooth_save_manual_effect") {
         if (!uploads.some(item => item.code === args.p_code && !item.deleted_at)) return response({found: false});
         const key = keyOf(args.p_code, args.p_effect);
@@ -198,7 +218,14 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
         item.ready_at = new Date(Date.now() + 30_000).toISOString();
         return response(item);
       }
-      if (name === "photobooth_fail_generation") return response(true);
+      if (name === "photobooth_get_generation") {
+        const item = generations.get(keyOf(args.p_code, args.p_effect));
+        return response(item ? {found: true, generation: item} : null);
+      }
+      if (name === "photobooth_fail_generation") {
+        const entry = [...generations].find(([, item]) => item.id === args.p_id && item.status === "working");
+        return response(Boolean(entry && generations.delete(entry[0])));
+      }
       if (name === "photobooth_confirm_print") {
         const upload = uploads.find((item) => item.code === args.p_code && !item.deleted_at);
         const item = generations.get(keyOf(args.p_code, args.p_effect));
@@ -234,6 +261,13 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
     }
     if (url.pathname.startsWith("/rest/v1/")) {
       const table = url.pathname.split("/").at(-1);
+      if (table === "photobooth_generations" && options.method === "PATCH") {
+        const id = url.searchParams.get("id").slice(3);
+        const item = [...generations.values()].find((generation) => generation.id === id);
+        if (!item || item.status !== "working") return response([]);
+        Object.assign(item, JSON.parse(options.body));
+        return response([item]);
+      }
       const code = url.searchParams.get("code")?.replace(/^eq\./, "");
       const rows = table === "photobooth_uploads"
         ? uploads.filter((item) => !code || item.code === code).filter((item) => url.searchParams.get("deleted_at") !== "is.null" || !item.deleted_at)
@@ -252,6 +286,7 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
   try {
     const booth = await createRoleToken(env, "booth");
     const admin = await createRoleToken(env, "admin");
+    let useOpenAI = false;
     const send = (path, role, options = {}) => handleRequest(new Request(
       `https://project.supabase.co/functions/v1/api${path}`,
       {
@@ -263,7 +298,8 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
           ...options.headers,
         },
       },
-    ), env);
+    ), useOpenAI ? {...env, OPENAI_API_KEY: openAIKey, OPENAI_IMAGE_PROVIDER: "openai"} : env,
+    (work) => background.push(work));
     const original = Uint8Array.of(255, 216, 1, 2, 255, 217);
     const snapshot = Uint8Array.of(255, 216, 7, 8, 255, 217);
     const uploaded = await send("/api/uploads", null, {method: "POST", headers: {"Content-Type": "image/jpeg"}, body: original});
@@ -332,6 +368,47 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
     const replacement = await (await manual("A001")).json();
     assert.notEqual(replacement.id, first.id);
     assert.deepEqual(await (await generate()).json(), {code:"A001", id:replacement.id, status:"ready", remainingMs:0});
+
+    useOpenAI = true;
+    const startEffect = (code) => send(`/api/generations/${code}`, "booth", {method: "POST"});
+    const checkEffect = (code) => send(`/api/generations/${code}`, "booth");
+    assert.equal((await (await startEffect("B001")).json()).id, manualEffect.id);
+    assert.equal(openAICalls.length, 0);
+    const [pending, concurrent] = await Promise.all([startEffect("C001"), startEffect("C001")]);
+    const job = await pending.json();
+    assert.equal(job.indeterminate, true);
+    assert.equal((await concurrent.json()).id, job.id);
+    assert.equal((await (await checkEffect("C001")).json()).id, job.id);
+    assert.equal(openAICalls.length, 1);
+    assert.equal(leases.size, 1);
+    openAICalls.shift()(response({data: [{b64_json: Buffer.from(snapshot).toString("base64")}]}));
+    await background.shift();
+    assert.equal(leases.size, 0);
+    assert.equal((await (await checkEffect("C001")).json()).status, "ready");
+    const generatedImage = await send(`/api/generations/C001?image=${job.id}`, "booth");
+    assert.deepEqual(new Uint8Array(await generatedImage.arrayBuffer()), snapshot);
+    assert.equal((await send("/api/media/effects/C001", "admin", {method: "DELETE"})).status, 204);
+    assert.equal((await startEffect("C001")).status, 200);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(openAICalls.length, 1);
+    const log = [];
+    const savedError = console.error;
+    try {
+      console.error = (...args) => log.push(args);
+      openAICalls.shift()(response({error: {code: "billing_hard_limit_reached", message: `Key ${openAIKey}`}}, 400));
+      await background.shift();
+    } finally {
+      console.error = savedError;
+    }
+    assert.equal(leases.size, 0);
+    assert.equal(log[0][2].code, "billing_hard_limit_reached");
+    assert.equal(JSON.stringify(log).includes(openAIKey), false);
+    assert.equal((await checkEffect("C001")).status, 502);
+    assert.equal((await manual("C001")).status, 200);
+    assert.equal((await (await startEffect("C001")).json()).status, "ready");
+    assert.equal(openAICalls.length, 0);
+    useOpenAI = false;
+
     assert.equal((await confirmation()).status, 409);
     assert.deepEqual(new Uint8Array(await (await send("/api/prints/A001", "admin")).arrayBuffer()), snapshot);
     const status = await send("/api/prints/A001", "admin", {

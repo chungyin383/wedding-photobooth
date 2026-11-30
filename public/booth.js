@@ -84,7 +84,9 @@ generate.addEventListener('click', async () => {
   try {
     let result = await (await request(path, {method:'POST'})).json();
     while (attempt === previewRequest && result.status === 'pending') {
-      styleMessage.textContent = '正在生成效果 ' + wanted[0] + '，約需 ' + Math.ceil(result.remainingMs / 1000) + ' 秒。';
+      styleMessage.textContent = result.indeterminate
+        ? '正在生成效果 ' + wanted[0] + '…'
+        : '正在生成效果 ' + wanted[0] + '，約需 ' + Math.ceil(result.remainingMs / 1000) + ' 秒。';
       await delay(Math.min(1000, Math.max(50, result.remainingMs)));
       if (attempt !== previewRequest) return;
       result = await (await request(path)).json();
