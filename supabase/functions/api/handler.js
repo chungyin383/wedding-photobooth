@@ -1,7 +1,10 @@
+import { editPhoto, OpenAIImageError } from "./openai-image.js";
+
 const bucket = "photobooth-private";
 const maxBytes = 4 * 1024 * 1024;
 const sessionSeconds = 18 * 60 * 60;
 const encoder = new TextEncoder();
+const generationStaleMs = 120_000;
 const effectLetters = {1: "A", 2: "B", 3: "C"};
 
 class ApiError extends Error {
@@ -161,19 +164,27 @@ async function rpc(env, name, args) {
   });
 }
 
-async function withPhotoWrite(env, write) {
+async function withPhotoWrite(env, write, waitUntil) {
   const id = crypto.randomUUID();
   if (await rpc(env, "photobooth_begin_write", {p_id: id}) !== true) {
     return error("相片亭正重設資料，請稍後再試。", 409);
   }
-  try {
-    return await write();
-  } finally {
+  const release = async () => {
     try {
       await rpc(env, "photobooth_end_write", {p_id: id});
     } catch (failure) {
       console.error("Photo write lease could not be released", id, failure);
     }
+  };
+  let deferred = false;
+  try {
+    const defer = waitUntil && ((work) => {
+      waitUntil(work.finally(release));
+      deferred = true;
+    });
+    return await write(defer);
+  } finally {
+    if (!deferred) await release();
   }
 }
 
@@ -352,48 +363,84 @@ function generationResponse(generation, code) {
   });
 }
 
-async function generation(request, env, url, order) {
-  const claim = await rpc(env, "photobooth_claim_generation", {
-    p_code: order.photoCode,
-    p_effect: order.effect,
-    p_create_if_missing: request.method === "POST",
-    p_candidate_id: crypto.randomUUID(),
-    p_candidate_path: `${crypto.randomUUID()}.jpg`,
-  });
-  if (!claim?.found) return error("找不到此相片。", 404);
+async function completeGeneration(env, claim, effect, useOpenAI) {
+  const current = claim.generation;
+  let path;
+  let completionStarted = false;
+  try {
+    const original = await readPhoto(env, claim.upload_storage_path);
+    const output = useOpenAI ? await editPhoto(env.OPENAI_API_KEY, original, effect) : mockEffect(original);
+    const result = decodeEffectResponse(output);
+    path = current.storage_path;
+    await putPhoto(env, path, result);
+    completionStarted = true;
+    const completed = useOpenAI
+      ? (await rest(env, `photobooth_generations?id=eq.${current.id}&status=eq.working`, {
+        method: "PATCH",
+        headers: {"Content-Type": "application/json", Prefer: "return=representation"},
+        body: JSON.stringify({status: "ready", claimed_at: null, ready_at: new Date().toISOString()}),
+      }))?.[0]
+      : await rpc(env, "photobooth_complete_generation", {p_id: current.id});
+    if (!completed) {
+      await deletePhoto(env, path);
+      throw new ApiError("此效果已更新，請重新選擇效果。", 409);
+    }
+    return completed;
+  } catch (failure) {
+    if (failure instanceof OpenAIImageError) {
+      console.error("OpenAI image edit failed", current.id, failure.details);
+    }
+    if (!completionStarted) {
+      let removed;
+      try {
+        removed = await rpc(env, "photobooth_fail_generation", {p_id: current.id});
+      } catch (cleanupFailure) {
+        console.error("Generation claim cleanup failed; retaining object", current.id, path, cleanupFailure);
+        throw new ApiError("未能清理生成工作，請聯絡工作人員。", 503);
+      }
+      if (removed && path) await deletePhoto(env, path);
+    } else if (!(failure instanceof ApiError && failure.status === 409)) {
+      console.error("Generation completion outcome uncertain; retaining object", current.id, path);
+    }
+    if (failure instanceof OpenAIImageError) {
+      throw new ApiError("未能生成效果。請重試，或請工作人員上載效果。", 502);
+    }
+    throw failure;
+  }
+}
+
+async function generation(request, env, url, order, defer) {
+  const useOpenAI = env.OPENAI_IMAGE_PROVIDER === "openai";
+  const lookupOnly = useOpenAI && request.method === "GET";
+  const orderArgs = {p_code: order.photoCode, p_effect: order.effect};
+  const claim = lookupOnly
+    ? await rpc(env, "photobooth_get_generation", orderArgs)
+    : await rpc(env, "photobooth_claim_generation", {
+      ...orderArgs,
+      p_create_if_missing: request.method === "POST",
+      p_candidate_id: crypto.randomUUID(),
+      p_candidate_path: `${crypto.randomUUID()}.jpg`,
+    });
+  const code = formatPrintCode(order.photoCode, order.effect);
+  if (!claim?.found) {
+    if (lookupOnly && !url.searchParams.has("image")) {
+      return error("未能生成效果。請重試，或請工作人員上載效果。", 502);
+    }
+    return error("找不到此相片。", 404);
+  }
+
   let current = claim.generation;
   if (claim.claimed) {
-    let path;
-    let completionStarted = false;
-    try {
-      const original = await readPhoto(env, claim.upload_storage_path);
-      const result = decodeEffectResponse(mockEffect(original));
-      path = current.storage_path;
-      await putPhoto(env, path, result);
-      completionStarted = true;
-      const completed = await rpc(env, "photobooth_complete_generation", {p_id: current.id});
-      if (!completed) {
-        await deletePhoto(env, path);
-        return error("此效果已更新，請重新選擇效果。", 409);
-      }
-      current = completed;
-    } catch (failure) {
-      if (!completionStarted) {
-        let removed;
-        try {
-          removed = await rpc(env, "photobooth_fail_generation", {p_id: current.id});
-        } catch (cleanupFailure) {
-          console.error("Generation claim cleanup failed; retaining object", current.id, path, cleanupFailure);
-          throw new ApiError("未能清理生成工作，請聯絡工作人員。", 503);
-        }
-        if (removed && path) await deletePhoto(env, path);
-      } else {
-        console.error("Generation completion outcome uncertain; retaining object", current.id, path);
-      }
-      throw failure;
+    const work = completeGeneration(env, claim, order.effect, useOpenAI);
+    if (useOpenAI && defer) {
+      defer(work.catch((failure) => {
+        console.error("Background generation ended without an image", current.id, failure.status ?? 500);
+      }));
+    } else {
+      current = await work;
     }
   }
-  const code = formatPrintCode(order.photoCode, order.effect);
+
   if (url.searchParams.has("image")) {
     if (request.method !== "GET" || current.status !== "ready" ||
         new Date(current.ready_at).getTime() > Date.now()) {
@@ -403,6 +450,12 @@ async function generation(request, env, url, order) {
       return error("此效果已更新，請重新選擇效果。", 409);
     }
     return jpegResponse(await readPhoto(env, current.storage_path));
+  }
+  if (useOpenAI && current.status === "working") {
+    if (!current.claimed_at || Date.now() - Date.parse(current.claimed_at) >= generationStaleMs) {
+      return error("生成逾時。請重試，或請工作人員上載效果。", 504);
+    }
+    return json({code, id: current.id, status: "pending", remainingMs: 1000, indeterminate: true});
   }
   return generationResponse(current, code);
 }
@@ -575,7 +628,7 @@ async function photoManagement(request, env, url) {
     collection === "originals" && url.searchParams.has("download") ? `${code}.jpg` : null);
 }
 
-async function api(request, env, url, path) {
+async function api(request, env, url, path, waitUntil) {
   const method = request.method;
   if (path === "/api/login" && method === "POST") return login(request, env);
   if (path === "/api/admin/reset" && method === "POST") return resetPhotobooth(request, env);
@@ -589,7 +642,7 @@ async function api(request, env, url, path) {
     : null;
   if (generationMatch && ["GET", "POST"].includes(method)) {
     if (!await requireRole(request, env, "booth")) return loginRequired();
-    return withPhotoWrite(env, () => generation(request, env, url, generationMatch));
+    return withPhotoWrite(env, (defer) => generation(request, env, url, generationMatch, defer), waitUntil);
   }
   if (method === "POST" && path === "/api/uploads") return withPhotoWrite(env, () => upload(request, env));
   const originalMatch = /^\/api\/uploads\/(\d{3})$/.exec(path);
@@ -612,7 +665,7 @@ async function api(request, env, url, path) {
   return error("找不到此頁面。", 404);
 }
 
-export async function handleRequest(request, env) {
+export async function handleRequest(request, env, waitUntil) {
   const headers = corsHeaders(request, env);
   const origin = request.headers.get("Origin");
   if (!isAllowedOrigin(origin, env.CORS_ORIGIN)) return error("無法處理此請求。", 403);
@@ -624,7 +677,7 @@ export async function handleRequest(request, env) {
   }
   const url = new URL(request.url);
   try {
-    const response = await api(request, env, url, normalizedPath(url.pathname));
+    const response = await api(request, env, url, normalizedPath(url.pathname), waitUntil);
     for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
     return response;
   } catch (failure) {
