@@ -8,8 +8,22 @@ export function localBindings() {
     database.exec(readFileSync(new URL(file, migrations), 'utf8'));
   }
   const objects = new Map();
+  const completedResets = new Set();
   return {
     DB: {
+      resetPhotobooth(id) {
+        if (completedResets.has(id)) return;
+        database.exec('BEGIN');
+        try {
+          database.exec("DELETE FROM prints; DELETE FROM generations; DELETE FROM uploads; DELETE FROM sqlite_sequence WHERE name = 'uploads'");
+          database.exec('COMMIT');
+        } catch (failure) {
+          database.exec('ROLLBACK');
+          throw failure;
+        }
+        objects.clear();
+        completedResets.add(id);
+      },
       prepare(query) {
         const statement = database.prepare(query);
         const bind = (...values) => ({

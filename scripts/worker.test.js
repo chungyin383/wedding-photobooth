@@ -160,6 +160,22 @@ test('originals and every completed effect are stored while only confirmed print
   assert.equal((await list('effects')).length, 2);
   assert.equal((await queue()).length, 1);
   assert.deepEqual(await (await upload()).json(), {code:'002'});
+
+  const resetId = crypto.randomUUID();
+  const reset = (request, confirmation = 'RESET') => request('/api/admin/reset', {
+    method:'POST', body:JSON.stringify({id:resetId, confirmation})
+  });
+  assert.equal((await reset(asBooth)).status, 401);
+  assert.equal((await reset(asAdmin, 'CANCEL')).status, 400);
+  assert.equal((await queue()).length, 1);
+  assert.equal((await reset(asAdmin)).status, 204);
+  assert.deepEqual(await queue(), []);
+  assert.deepEqual(await list('originals'), []);
+  assert.deepEqual(await list('effects'), []);
+  assert.equal(await env.BUCKET.get(replacement.id), null);
+  assert.deepEqual(await (await upload()).json(), {code:'001'});
+  assert.equal((await reset(asAdmin)).status, 204);
+  assert.equal((await asBooth('/api/uploads/001')).status, 200);
 });
 
 test('incorrect passwords may be retried', async () => {
