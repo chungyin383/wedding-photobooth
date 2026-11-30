@@ -30,6 +30,8 @@ export async function request(path, options) {
     const payload = await response.json().catch(() => null);
     if (!localPrototype && role && response.status === 401 && path !== '/api/login') {
       localStorage.removeItem('photobooth_' + role);
+      const main = document.querySelector('main');
+      main.hidden = true;
       location.reload();
     }
     const failure = new Error(payload?.error ?? '暫時未能完成，請再試一次。');
@@ -40,12 +42,28 @@ export async function request(path, options) {
 }
 
 export async function requireRole(selectedRole) {
-  if (localPrototype) return;
-  role = selectedRole;
-  if (localStorage.getItem('photobooth_' + role)) return;
-
   const main = document.querySelector('main');
-  main.hidden = true;
+  if (localPrototype) {
+    main.hidden = false;
+    return;
+  }
+  role = selectedRole;
+  const tokenKey = 'photobooth_' + role;
+  const token = localStorage.getItem(tokenKey);
+  if (token) {
+    // This only controls the initial UI. Every protected request still verifies the signed token.
+    try {
+      const [encoded] = token.split('.');
+      const claims = JSON.parse(atob(encoded.replace(/-/g, '+').replace(/_/g, '/')));
+      if (claims.role === role && Number.isInteger(claims.exp) && claims.exp > Date.now() / 1000) {
+        main.hidden = false;
+        return;
+      }
+    } catch {
+      // A malformed browser session should go straight to the sign-in form.
+    }
+    localStorage.removeItem(tokenKey);
+  }
   const login = document.createElement('main');
   login.className = 'booth-layout password-layout';
   const title = role === 'admin' ? '列印管理' : '相片亭';
@@ -77,7 +95,7 @@ export async function requireRole(selectedRole) {
         });
         const result = await response.json();
         if (typeof result.token !== 'string' || !result.token) throw new Error('登入回應無效，請稍後重試。');
-        localStorage.setItem('photobooth_' + role, result.token);
+        localStorage.setItem(tokenKey, result.token);
         input.value = '';
         login.remove();
         main.hidden = false;
