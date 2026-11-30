@@ -6,6 +6,7 @@ const search = element('search');
 const sort = element('sort');
 const orders = element('orders');
 const message = element('queue-message');
+const refreshButton = element('refresh');
 const busy = new Set();
 const timeFormatter = new Intl.DateTimeFormat('zh-HK', {
   timeZone:'Asia/Hong_Kong', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
@@ -14,7 +15,6 @@ let records = [];
 let printed = false;
 let loaded = false;
 let refreshVersion = 0;
-let refreshing = false;
 const imageCache = new Map();
 const imageRequests = new Map();
 const imageCacheLimit = 48 * 1024 * 1024;
@@ -66,6 +66,8 @@ function imageBlob(path, key = path) {
 function photoPreview(path, key, alt, className = '') {
   const preview = create('div', ('photo-preview ' + className).trim(), '載入中…');
   previewLoads.set(preview, async () => {
+    delete preview.dataset.failed;
+    preview.textContent = '載入中…';
     let url;
     try {
       const blob = await imageBlob(path, key);
@@ -77,7 +79,11 @@ function photoPreview(path, key, alt, className = '') {
       await image.decode();
       if (preview.isConnected) preview.replaceChildren(image);
     } catch {
-      if (preview.isConnected) preview.textContent = '載入失敗';
+      if (url) forgetImage(key);
+      if (preview.isConnected) {
+        preview.dataset.failed = '';
+        preview.textContent = '載入失敗';
+      }
     } finally {
       if (url) URL.revokeObjectURL(url);
     }
@@ -89,6 +95,10 @@ function photoPreview(path, key, alt, className = '') {
 function replaceRows(container, rows) {
   for (const preview of container.querySelectorAll('.photo-preview')) previewObserver.unobserve(preview);
   container.replaceChildren(...rows);
+}
+
+function retryFailedPreviews(container) {
+  for (const preview of container.querySelectorAll('.photo-preview[data-failed]')) previewObserver.observe(preview);
 }
 
 function row(order) {
@@ -169,8 +179,8 @@ function render() {
 }
 
 async function refresh() {
-  if (refreshing) return;
-  refreshing = true;
+  if (refreshButton.disabled) return;
+  refreshButton.disabled = true;
   const version = refreshVersion;
   try {
     const response = await request('/api/prints');
@@ -179,14 +189,15 @@ async function refresh() {
     records = data;
     loaded = true;
     render();
+    retryFailedPreviews(orders);
     if (message.dataset.refreshError === message.textContent) message.textContent = '';
     delete message.dataset.refreshError;
   } catch (failure) {
     if (version !== refreshVersion) return;
-    if (!loaded) orders.replaceChildren(create('p', 'empty', '載入失敗，稍後會自動重試。'));
+    if (!loaded) orders.replaceChildren(create('p', 'empty', '載入失敗，請按「更新」重試。'));
     message.dataset.refreshError = message.textContent = failure.message;
   } finally {
-    refreshing = false;
+    refreshButton.disabled = false;
   }
 }
 
@@ -195,6 +206,7 @@ search.addEventListener('input', () => {
   render();
 });
 sort.addEventListener('change', render);
+refreshButton.addEventListener('click', refresh);
 element('pending').addEventListener('click', () => {printed = false; render();});
 element('printed').addEventListener('click', () => {printed = true; render();});
 
@@ -202,6 +214,7 @@ const mediaDialog = element('media-dialog');
 const deleteDialog = element('delete-dialog');
 const mediaList = element('media-list');
 const mediaMessage = element('media-message');
+const mediaRefresh = element('media-refresh');
 let collection = 'originals';
 const media = {originals:{}, effects:{}};
 let pendingDelete;
@@ -232,7 +245,8 @@ function mediaItem(image, kind) {
 
 function renderMedia() {
   if (!mediaDialog.open) return;
-  const {images, error, notice} = media[collection];
+  const {images, error, notice, pending} = media[collection];
+  mediaRefresh.disabled = Boolean(pending);
   const signature = JSON.stringify([collection, images]);
   if (mediaList.dataset.signature !== signature) {
     mediaList.dataset.signature = signature;
@@ -261,18 +275,22 @@ function refreshMedia(kind = collection) {
     if (state.images === previous) state.error = error.message;
   }).finally(() => {
     state.pending = null;
-    if (kind === collection) renderMedia();
+    if (kind === collection) {
+      renderMedia();
+      if (mediaDialog.open && !state.error) retryFailedPreviews(mediaList);
+    }
   });
+  if (kind === collection) renderMedia();
   return state.pending;
 }
 
 element('open-media').addEventListener('click', () => {
   mediaDialog.showModal();
   showMedia('originals');
-  void refreshMedia('originals');
 });
 element('media-originals').addEventListener('click', () => showMedia('originals'));
 element('media-effects').addEventListener('click', () => showMedia('effects'));
+mediaRefresh.addEventListener('click', () => refreshMedia());
 mediaDialog.addEventListener('close', () => {
   replaceRows(mediaList, []);
   delete mediaList.dataset.signature;
@@ -296,12 +314,4 @@ deleteDialog.addEventListener('close', async () => {
   if (selected.kind === collection) renderMedia();
 });
 
-function refreshVisibleLists() {
-  if (document.hidden) return;
-  void refresh();
-  if (mediaDialog.open) void refreshMedia();
-}
-
-refreshVisibleLists();
-setInterval(refreshVisibleLists, 4000);
-document.addEventListener('visibilitychange', refreshVisibleLists);
+void refresh();
