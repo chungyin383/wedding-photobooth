@@ -94,7 +94,28 @@ async function generation(request, env, url, order) {
   return servePhoto(env, row.photo_key);
 }
 
-async function photoManagement(request, env, path) {
+async function saveManualEffect(request, env, order) {
+  const bytes = await getJpeg(request);
+  if (!bytes) return error('相片格式無效或檔案太大。', 400);
+  const id = Number(order.photoCode);
+  const previous = await env.DB.prepare('SELECT photo_key FROM generations WHERE upload_id = ? AND effect = ?')
+    .bind(id, order.effect).first();
+  const row = await storePhoto(env, bytes, key => env.DB.prepare(
+    `INSERT INTO generations (upload_id, effect, photo_key, ready_at)
+     SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM uploads WHERE id = ? AND deleted = 0)
+     ON CONFLICT (upload_id, effect) DO UPDATE SET photo_key = excluded.photo_key, ready_at = excluded.ready_at
+     WHERE generations.photo_key = ? RETURNING photo_key`
+  ).bind(id, order.effect, key, Date.now(), id, previous?.photo_key ?? null).first());
+  if (!row) {
+    const original = await env.DB.prepare('SELECT id FROM uploads WHERE id = ? AND deleted = 0').bind(id).first();
+    return original ? error('此效果已更新，請再試一次。', 409) : error('找不到原相，請確認相片編號。', 404);
+  }
+  if (previous) await env.BUCKET.delete(previous.photo_key);
+  return json({code: formatPrintCode(order.photoCode, order.effect), id: row.photo_key, ready: true});
+}
+
+async function photoManagement(request, env, url) {
+  const path = url.pathname;
   if (!await hasSession(request, env, 'admin')) return loginRequired();
   const db = env.DB;
   const kind = path.match(/^\/api\/media\/(originals|effects)(?:\/([A-C]?\d{3}))?$/);
@@ -111,6 +132,7 @@ async function photoManagement(request, env, path) {
   }
   const order = code && !originals && parsePrintCode(code);
   if ((!order && !originals) || (originals && !/^\d{3}$/.test(code ?? ''))) return error('找不到此相片。', 404);
+  if (request.method === 'PUT' && order) return saveManualEffect(request, env, order);
   const id = Number(originals ? code : order.photoCode);
   const row = originals
     ? await db.prepare('SELECT photo_key FROM uploads WHERE id = ? AND deleted = 0').bind(id).first()
@@ -118,7 +140,7 @@ async function photoManagement(request, env, path) {
   if (!row) return error('找不到此相片。', 404);
   if (request.method === 'GET') {
     if (row.ready_at > Date.now()) return error('相片仍在生成中。', 409);
-    return servePhoto(env, row.photo_key);
+    return servePhoto(env, row.photo_key, originals && url.searchParams.has('download') ? code + '.jpg' : null);
   }
   if (request.method !== 'DELETE') return error('無法處理此請求。', 405);
   await env.BUCKET.delete(row.photo_key);
@@ -134,7 +156,7 @@ async function api(request, env, url) {
   const {pathname: path} = url;
   const method = request.method;
   const db = env.DB;
-  if (path.startsWith('/api/media/')) return photoManagement(request, env, path);
+  if (path.startsWith('/api/media/')) return photoManagement(request, env, url);
   const selected = path.startsWith('/api/generations/') && parsePrintCode(path.slice('/api/generations/'.length));
   if (selected && (method === 'POST' || method === 'GET')) return generation(request, env, url, selected);
   if (method === 'POST' && path === '/api/uploads') {

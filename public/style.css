@@ -179,6 +179,9 @@ dialog::backdrop{background:#221a24a0}
 .media-heading,.media-actions{display:flex;justify-content:space-between;align-items:center;gap:12px}
 .media-heading h2,#delete-dialog h2{margin:0 0 12px}
 .media-actions{justify-content:flex-end}
+#effect-form label{display:block;margin:12px 0 4px}
+.media-list .media-actions{flex-wrap:wrap;gap:6px}
+@media(max-width:480px){.media-list li{grid-template-columns:90px minmax(0,1fr);gap:8px}.media-list .media-actions{grid-column:2;justify-content:flex-start}}
 .media-list{list-style:none;margin:0;padding:0}
 .media-list li{display:grid;grid-template-columns:90px minmax(0,1fr) auto;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid var(--line)}
 .media-list .photo-preview,.media-placeholder{width:90px;height:67px;border-radius:6px;background:var(--rose)}

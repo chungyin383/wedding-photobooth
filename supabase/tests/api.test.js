@@ -138,6 +138,16 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
       const args = JSON.parse(options.body);
       if (name === "photobooth_begin_write") return response(!resetPending);
       if (name === "photobooth_end_write") return response(null);
+      if (name === "photobooth_save_manual_effect") {
+        if (!uploads.some(item => item.code === args.p_code && !item.deleted_at)) return response({found: false});
+        const key = keyOf(args.p_code, args.p_effect);
+        const previous_path = generations.get(key)?.storage_path;
+        generations.set(key, {
+          id:args.p_id, upload_code:args.p_code, effect:args.p_effect,
+          storage_path:args.p_storage_path, status:"ready", ready_at:new Date().toISOString(),
+        });
+        return response({found:true, previous_path});
+      }
       if (name === "photobooth_start_reset") {
         if (completedResets.has(args.p_id)) return response("completed");
         uploads.length = 0;
@@ -309,6 +319,21 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
     const download = await send("/api/prints/A001?download=1", "admin");
     assert.equal(download.headers.get("Content-Disposition"), 'attachment; filename="A001.jpg"');
     assert.deepEqual(new Uint8Array(await download.arrayBuffer()), snapshot);
+    const originalDownload = await send("/api/media/originals/001?download=1", "admin");
+    assert.equal(originalDownload.headers.get("Content-Disposition"), 'attachment; filename="001.jpg"');
+    assert.deepEqual(new Uint8Array(await originalDownload.arrayBuffer()), original);
+    const manual = (code, role = "admin") => send("/api/media/effects/" + code, role, {
+      method:"PUT", headers:{"Content-Type":"image/jpeg"}, body:snapshot,
+    });
+    assert.equal((await manual("B001", "booth")).status, 401);
+    assert.equal((await manual("B999")).status, 404);
+    const manualEffect = await (await manual("B001")).json();
+    assert.equal(manualEffect.ready, true);
+    const replacement = await (await manual("A001")).json();
+    assert.notEqual(replacement.id, first.id);
+    assert.deepEqual(await (await generate()).json(), {code:"A001", id:replacement.id, status:"ready", remainingMs:0});
+    assert.equal((await confirmation()).status, 409);
+    assert.deepEqual(new Uint8Array(await (await send("/api/prints/A001", "admin")).arrayBuffer()), snapshot);
     const status = await send("/api/prints/A001", "admin", {
       method: "PATCH",
       headers: {"Content-Type": "application/json"},

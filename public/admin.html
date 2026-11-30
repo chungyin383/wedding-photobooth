@@ -54,10 +54,26 @@
       <button type="button" id="media-originals" aria-pressed="true">上載原相</button>
       <button type="button" id="media-effects" aria-pressed="false">已生成效果</button>
     </div>
+    <button type="button" class="secondary" id="add-effect" hidden>上載手動效果</button>
     <button type="button" class="secondary" id="media-refresh">更新</button>
   </div>
   <p id="media-message" class="message" role="status"></p>
   <ul class="media-list" id="media-list"></ul>
+</dialog>
+<dialog id="effect-dialog" aria-labelledby="effect-title">
+  <h2 id="effect-title">上載手動效果</h2>
+  <form id="effect-form">
+    <label for="effect-code">效果編號（如 A001）</label>
+    <input id="effect-code" name="code" type="text" pattern="[A-Ca-c][0-9]{3}" maxlength="4" autocapitalize="characters" required>
+    <label for="effect-file">效果相片</label>
+    <input id="effect-file" name="photo" type="file" accept="image/*" required>
+    <p class="hint">相片會置中裁剪以配合列印版面。已確認的列印相片會保留。</p>
+    <p id="effect-message" class="message" role="status"></p>
+    <div class="media-actions">
+      <button id="cancel-effect" type="button" class="secondary">取消</button>
+      <button type="submit" class="primary">上載</button>
+    </div>
+  </form>
 </dialog>
 <dialog id="delete-dialog" aria-labelledby="delete-title">
   <h2 id="delete-title">確認刪除相片</h2>
