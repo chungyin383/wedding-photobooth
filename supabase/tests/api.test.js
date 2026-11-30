@@ -104,6 +104,9 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
   const prints = new Map();
   const files = new Map();
   let nextCode = 1;
+  let resetPending = false;
+  let storageUnavailable = false;
+  const completedResets = new Set();
   const keyOf = (code, effect) => `${code}:${effect}`;
   const response = (value, status = 200) =>
     new Response(value === null ? null : JSON.stringify(value), {status, headers: {"Content-Type": "application/json"}});
@@ -121,6 +124,7 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
       return files.has(path) ? new Response(files.get(path)) : response({message: "not found"}, 404);
     }
     if (url.pathname === "/storage/v1/object/photobooth-private" && options.method === "DELETE") {
+      if (storageUnavailable) return response({message: "unavailable"}, 503);
       for (const path of JSON.parse(options.body).prefixes) files.delete(path);
       return response(null, 200);
     }
@@ -132,6 +136,23 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
     if (url.pathname.startsWith("/rest/v1/rpc/")) {
       const name = url.pathname.split("/").at(-1);
       const args = JSON.parse(options.body);
+      if (name === "photobooth_begin_write") return response(!resetPending);
+      if (name === "photobooth_end_write") return response(null);
+      if (name === "photobooth_start_reset") {
+        if (completedResets.has(args.p_id)) return response("completed");
+        uploads.length = 0;
+        generations.clear();
+        prints.clear();
+        nextCode = 1;
+        resetPending = true;
+        return response("started");
+      }
+      if (name === "photobooth_reset_files") return response([...files.keys()].slice(0, 100));
+      if (name === "photobooth_finish_reset") {
+        resetPending = !args.p_complete;
+        if (args.p_complete) completedResets.add(args.p_id);
+        return response(true);
+      }
       if (name === "photobooth_create_upload") {
         const code = String(nextCode++).padStart(3, "0");
         uploads.push({code, storage_path: args.p_storage_path, uploaded_at: new Date().toISOString(), deleted_at: null});
@@ -300,6 +321,25 @@ test("mock generation is reused, delayed 30 seconds, and confirmed snapshots sur
     assert.equal((await send("/api/media/originals/001", "admin", {method: "DELETE"})).status, 204);
     assert.equal((await send("/api/uploads/001", "booth")).status, 404);
     assert.equal((await send("/api/prints/A001", "admin")).status, 200);
+    const resetId = crypto.randomUUID();
+    const reset = (role, confirmation = "RESET") => send("/api/admin/reset", role, {
+      method: "POST", body: JSON.stringify({id: resetId, confirmation}),
+    });
+    assert.equal((await reset(null)).status, 401);
+    assert.equal((await reset("booth")).status, 401);
+    assert.equal((await reset("admin", "CANCEL")).status, 400);
+    assert.equal(prints.size, 1);
+    storageUnavailable = true;
+    assert.equal((await reset("admin")).status, 503);
+    assert.equal((await send("/api/uploads", null, {method:"POST", headers:{"Content-Type":"image/jpeg"}, body:original})).status, 409);
+    storageUnavailable = false;
+    assert.equal((await reset("admin")).status, 204);
+    assert.equal(files.size, 0);
+    assert.deepEqual(await (await send("/api/prints", "admin")).json(), []);
+    const nextUpload = await send("/api/uploads", null, {method:"POST", headers:{"Content-Type":"image/jpeg"}, body:original});
+    assert.deepEqual(await nextUpload.json(), {code:"001"});
+    assert.equal((await reset("admin")).status, 204);
+    assert.equal(files.size, 1);
   } finally {
     globalThis.fetch = savedFetch;
   }
@@ -344,6 +384,8 @@ test("cleanup honors definitive outcomes and preserves objects on uncertain RPC 
       const name = url.pathname.split("/").at(-1);
       const args = JSON.parse(options.body);
       calls.push(name);
+      if (name === "photobooth_begin_write") return jsonResponse(true);
+      if (name === "photobooth_end_write") return jsonResponse(null);
       if (name === "photobooth_create_upload") {
         candidate = args.p_storage_path;
         if (mode === "upload-limit" || mode === "delete-error") return jsonResponse(null);
