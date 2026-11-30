@@ -1,4 +1,5 @@
-import {element, effects, request, requireRole} from './common.js';
+import {element, effects, loadImage, request, requireRole, toJpeg} from './common.js';
+import {drawPrintPanel, panelHeight, printWidth} from './print-layout.js';
 
 await requireRole('admin');
 
@@ -93,6 +94,15 @@ function replaceRows(container, rows) {
   container.replaceChildren(...rows);
 }
 
+function downloadPhoto(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
 function row(order) {
   const path = '/api/prints/' + order.code;
   const key = path + '#' + (order.id ?? order.uploadedAt);
@@ -106,13 +116,7 @@ function row(order) {
   download.addEventListener('click', async () => {
     download.disabled = true;
     try {
-      const blob = await imageBlob(path, key);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = order.code + '.jpg';
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      downloadPhoto(await imageBlob(path, key), order.code + '.jpg');
     } catch (failure) {
       message.textContent = failure.message;
     } finally {
@@ -216,6 +220,13 @@ const deleteDialog = element('delete-dialog');
 const mediaList = element('media-list');
 const mediaMessage = element('media-message');
 const mediaRefresh = element('media-refresh');
+const addEffect = element('add-effect');
+const effectDialog = element('effect-dialog');
+const effectForm = element('effect-form');
+const effectCode = element('effect-code');
+const effectFile = element('effect-file');
+const effectMessage = element('effect-message');
+const cancelEffect = element('cancel-effect');
 let collection = 'originals';
 const media = {originals:{}, effects:{}};
 let pendingDelete;
@@ -249,7 +260,27 @@ function mediaItem(image, kind) {
     deleteDialog.returnValue = 'cancel';
     deleteDialog.showModal();
   });
-  item.append(preview, code, button);
+  const actions = create('div', 'media-actions');
+  const original = kind === 'originals';
+  const action = create('button', 'secondary', original ? '下載' : '替換');
+  action.type = 'button';
+  action.setAttribute('aria-label', action.textContent + '相片 ' + image.code);
+  action.addEventListener('click', async () => {
+    if (!original) {
+      showEffectUpload(image.code);
+      return;
+    }
+    action.disabled = true;
+    try {
+      downloadPhoto(await imageBlob(path, key), image.code + '.jpg');
+    } catch (error) {
+      mediaMessage.textContent = error.message;
+    } finally {
+      action.disabled = false;
+    }
+  });
+  actions.append(action, button);
+  item.append(preview, code, actions);
   return item;
 }
 
@@ -267,6 +298,7 @@ function renderMedia() {
 
 function showMedia(kind) {
   collection = kind;
+  addEffect.hidden = kind !== 'effects';
   element('media-originals').setAttribute('aria-pressed', String(kind === 'originals'));
   element('media-effects').setAttribute('aria-pressed', String(kind === 'effects'));
   renderMedia();
@@ -297,6 +329,61 @@ element('open-media').addEventListener('click', () => {
 });
 element('media-originals').addEventListener('click', () => showMedia('originals'));
 element('media-effects').addEventListener('click', () => showMedia('effects'));
+addEffect.addEventListener('click', () => showEffectUpload());
+
+function showEffectUpload(code = '') {
+  effectForm.reset();
+  effectCode.value = code;
+  effectCode.readOnly = Boolean(code);
+  effectMessage.textContent = '';
+  effectDialog.showModal();
+  (code ? effectFile : effectCode).focus();
+}
+
+cancelEffect.addEventListener('click', () => effectDialog.close());
+effectDialog.addEventListener('cancel', event => {
+  if (cancelEffect.disabled) event.preventDefault();
+});
+effectForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (cancelEffect.disabled) return;
+  const code = effectCode.value.toUpperCase();
+  const submit = event.submitter || effectForm.querySelector('[type=submit]');
+  const url = URL.createObjectURL(effectFile.files[0]);
+  submit.disabled = cancelEffect.disabled = effectCode.disabled = effectFile.disabled = true;
+  effectMessage.textContent = '正在上載…';
+  try {
+    const image = await loadImage(url).catch(() => {throw new Error('未能開啟此圖片，請選擇另一張。');});
+    const canvas = document.createElement('canvas');
+    canvas.width = printWidth;
+    canvas.height = panelHeight;
+    drawPrintPanel(canvas.getContext('2d', {alpha:false}), image, 0);
+    const jpeg = await toJpeg(canvas);
+    const path = '/api/media/effects/' + code;
+    const stored = await (await request(path, {method:'PUT', body:jpeg})).json();
+    const previous = media.effects.images?.find(image => image.code === code);
+    if (previous) {
+      const key = path + '#' + previous.id;
+      forgetImage(key);
+      imageRequests.delete(key);
+    }
+    const images = media.effects.images;
+    media.effects = {
+      images: images?.some(image => image.code === code)
+        ? images.map(image => image.code === code ? stored : image)
+        : [stored, ...(images ?? [])],
+      notice: '已上載效果 ' + code + '。'
+    };
+    effectDialog.close();
+    renderMedia();
+    void refreshMedia('effects');
+  } catch (error) {
+    effectMessage.textContent = error.message;
+  } finally {
+    URL.revokeObjectURL(url);
+    submit.disabled = cancelEffect.disabled = effectCode.disabled = effectFile.disabled = false;
+  }
+});
 mediaRefresh.addEventListener('click', () => {
   clearAdminCache();
   void refreshMedia();
