@@ -6,8 +6,9 @@ test('Pages build uses relative assets and contains no server bundle', async () 
   for (const page of ['upload', 'booth', 'admin']) {
     const html = await readFile('dist/site/' + page + '.html', 'utf8');
     assert.match(html, /src="\.\/wedding-masthead\.webp"/);
-    assert.match(html, /href="\.\/style\.css"/);
-    assert.match(html, new RegExp('src="\\./' + page + '\\.js"'));
+    assert.match(html, /href="\.\/style\.css\?v=\d+"/);
+    const script = page === 'upload' ? /src="\.\/upload\.js\?v=\d+"/ : new RegExp('src="\\./' + page + '\\.js"');
+    assert.match(html, script);
     assert.doesNotMatch(html, /(?:src|href)="\//);
     if (page !== 'upload') assert.match(html, /<main[^>]* hidden>/);
   }
