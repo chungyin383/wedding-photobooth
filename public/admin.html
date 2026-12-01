@@ -16,6 +16,7 @@
   <details>
     <summary>進階工具</summary>
     <button class="secondary" id="open-media" type="button">相片管理</button>
+    <button class="secondary" id="open-effect-settings" type="button" hidden>AI 效果設定</button>
     <button class="secondary" id="open-reset" type="button">清空相片亭資料</button>
   </details>
 </aside>
@@ -82,6 +83,27 @@
     <button class="secondary" value="cancel" autofocus>取消</button>
     <button class="danger" value="delete">刪除相片</button>
   </form>
+</dialog>
+<dialog id="effect-settings-dialog" aria-labelledby="effect-settings-title">
+  <div class="media-heading">
+    <h2 id="effect-settings-title">AI 效果設定</h2>
+    <form method="dialog"><button class="secondary">關閉</button></form>
+  </div>
+  <p class="hint">設定適用於之後新生成的相片。已有的效果會繼續使用原來的相片。</p>
+  <form id="effect-settings-form" hidden>
+    <label for="settings-effect">效果</label>
+    <select id="settings-effect">
+      <option value="1">效果 A</option>
+      <option value="2">效果 B</option>
+      <option value="3">效果 C</option>
+    </select>
+    <label for="settings-model">OpenAI 模型</label>
+    <select id="settings-model" required></select>
+    <label for="settings-prompt">提示詞</label>
+    <textarea id="settings-prompt" rows="8" maxlength="4000" required></textarea>
+    <div class="media-actions"><button type="submit" class="primary">儲存此效果</button></div>
+  </form>
+  <p id="effect-settings-message" class="message" role="status"></p>
 </dialog>
 <dialog id="reset-dialog" aria-labelledby="reset-title">
   <h2 id="reset-title">清空相片亭資料</h2>

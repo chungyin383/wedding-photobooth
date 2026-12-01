@@ -70,6 +70,6 @@ The images are private, but the QR upload page is public. Tell guests how their 
 
 ## OpenAI generation
 
-The booth offers watercolor (A), retro pop art (B), and black-and-white film (C). Supabase claims each effect before calling the OpenAI Image Edit API with the selected photo. The booth displays progress until the stored JPEG is available. If generation fails, review the Edge Function log for the upstream status, error code and request ID. Staff can download the original and upload an effect through **進階工具 → 相片管理**.
+The default effects are watercolor (A), retro pop art (B), and black-and-white film (C), using GPT Image 2.5 Flare at low quality. In Admin, open **進階工具 → AI 效果設定** to save a separate prompt and OpenAI model for each effect. Saved settings apply to new generations and survive a photo booth reset. Supabase claims each effect before calling the OpenAI Image Edit API with the selected photo. The booth displays progress until the stored JPEG is available. If generation fails, review the Edge Function log for the upstream status, error code and request ID. Staff can download the original and upload an effect through **進階工具 → 相片管理**.
 
 Check the [OpenAI API supported locations](https://help.openai.com/en/articles/7947663-chatgpt-and-openai-api-supported-countries-and-territories) when planning where to use the booth.

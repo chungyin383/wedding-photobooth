@@ -1,3 +1,4 @@
+import {useLocalPrototype} from './config.js';
 import {element, effects, loadImage, request, requireRole, toJpeg} from './common.js';
 import {drawPrintPanel, panelHeight, printWidth} from './print-layout.js';
 
@@ -468,5 +469,76 @@ element('reset-confirm-form').addEventListener('submit', async event => {
     resetMessage.textContent = error.message;
   } finally {
     resetInput.disabled = confirmReset.disabled = cancelReset.disabled = false;
+  }
+});
+
+const openEffectSettings = element('open-effect-settings');
+const effectSettingsDialog = element('effect-settings-dialog');
+const effectSettingsForm = element('effect-settings-form');
+const settingsEffect = element('settings-effect');
+const settingsModel = element('settings-model');
+const settingsPrompt = element('settings-prompt');
+const settingsMessage = element('effect-settings-message');
+const settingsControls = Array.from(effectSettingsForm.elements);
+let effectDrafts;
+let settingsBusy = false;
+
+function showEffectSettings() {
+  const current = effectDrafts.get(Number(settingsEffect.value));
+  settingsModel.value = current.model;
+  settingsPrompt.value = current.prompt;
+  settingsMessage.textContent = '';
+}
+
+openEffectSettings.hidden = useLocalPrototype;
+openEffectSettings.addEventListener('click', async () => {
+  if (settingsBusy) return;
+  settingsBusy = true;
+  effectSettingsForm.hidden = true;
+  settingsMessage.textContent = '載入中…';
+  effectSettingsDialog.showModal();
+  try {
+    const response = await request('/api/admin/effect-settings');
+    const {models, effects: saved} = await response.json();
+    effectDrafts = new Map(saved.map(settings => [settings.effect, settings]));
+    settingsModel.replaceChildren(...models.map(model => new Option(model, model)));
+    showEffectSettings();
+    effectSettingsForm.hidden = false;
+  } catch (error) {
+    settingsMessage.textContent = error.message;
+  } finally {
+    settingsBusy = false;
+  }
+});
+
+settingsEffect.addEventListener('change', showEffectSettings);
+effectSettingsForm.addEventListener('input', event => {
+  if (event.target !== settingsModel && event.target !== settingsPrompt) return;
+  const current = effectDrafts.get(Number(settingsEffect.value));
+  current.model = settingsModel.value;
+  current.prompt = settingsPrompt.value;
+  settingsMessage.textContent = '未儲存的更改';
+});
+
+effectSettingsForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (settingsBusy) return;
+  const effect = Number(settingsEffect.value);
+  settingsBusy = true;
+  settingsControls.forEach(control => {control.disabled = true;});
+  settingsMessage.textContent = '儲存中…';
+  try {
+    const response = await request('/api/admin/effect-settings/' + effect, {
+      method:'PUT', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(effectDrafts.get(effect)),
+    });
+    effectDrafts.set(effect, await response.json());
+    showEffectSettings();
+    settingsMessage.textContent = effects[effect] + '已儲存。';
+  } catch (error) {
+    settingsMessage.textContent = error.message;
+  } finally {
+    settingsBusy = false;
+    settingsControls.forEach(control => {control.disabled = false;});
   }
 });

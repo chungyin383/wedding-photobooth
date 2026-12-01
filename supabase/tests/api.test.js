@@ -104,6 +104,8 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
   const prints = new Map();
   const files = new Map();
   const openAIKey = "sk-fake-secret";
+  const savedSettings = new Map();
+  const customSetting = {effect: 3, model: "gpt-image-2.6-flare", prompt: "Restyle as soft monochrome film."};
   const openAICalls = [];
   const background = [];
   const leases = new Set();
@@ -119,7 +121,9 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     const url = new URL(input);
     if (url.href === "https://api.openai.com/v1/images/edits") {
       assert.equal(options.headers.Authorization, `Bearer ${openAIKey}`);
-      assert.equal(options.body.get("model"), "gpt-image-2.5-flare");
+      assert.equal(options.body.get("model"), customSetting.model);
+      assert.equal(options.body.get("prompt"), customSetting.prompt);
+      assert.equal(options.body.get("quality"), "low");
       assert.equal(options.body.get("output_format"), "jpeg");
       assert.equal(options.body.get("image").type, "image/jpeg");
       const {promise, resolve} = Promise.withResolvers();
@@ -261,6 +265,16 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     }
     if (url.pathname.startsWith("/rest/v1/")) {
       const table = url.pathname.split("/").at(-1);
+      if (table === "photobooth_effect_settings") {
+        if (options.method === "POST") {
+          const item = JSON.parse(options.body);
+          savedSettings.set(item.effect, item);
+          return response(null, 201);
+        }
+        const selected = Number(url.searchParams.get("effect")?.slice(3));
+        const rows = [...savedSettings.values()].filter(item => !selected || item.effect === selected);
+        return response(rows);
+      }
       if (table === "photobooth_generations" && options.method === "PATCH") {
         const id = url.searchParams.get("id").slice(3);
         const item = [...generations.values()].find((generation) => generation.id === id);
@@ -369,6 +383,24 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     assert.notEqual(replacement.id, first.id);
     assert.deepEqual(await (await generate()).json(), {code:"A001", id:replacement.id, status:"ready", remainingMs:0});
 
+    const settingsPath = "/api/admin/effect-settings";
+    const saveSettings = (role, settings) => send(settingsPath + "/3", role, {
+      method: "PUT", body: JSON.stringify(settings),
+    });
+    assert.equal((await send(settingsPath, null)).status, 401);
+    assert.equal((await send(settingsPath, "booth")).status, 401);
+    assert.equal((await saveSettings("booth", customSetting)).status, 401);
+    const settings = await (await send(settingsPath, "admin")).json();
+    assert.deepEqual(settings.effects.map(item => item.effect), [1, 2, 3]);
+    assert.equal(settings.effects[2].model, "gpt-image-2.5-flare");
+    assert.ok(settings.effects[2].prompt.includes("black-and-white"));
+    assert.ok(settings.models.includes(customSetting.model));
+    assert.equal((await saveSettings("admin", {...customSetting, model: "invalid"})).status, 400);
+    assert.equal((await saveSettings("admin", {...customSetting, prompt: "  "})).status, 400);
+    const saved = await saveSettings("admin", {...customSetting, prompt: " " + customSetting.prompt + " "});
+    assert.deepEqual(await saved.json(), customSetting);
+    const updated = await (await send(settingsPath, "admin")).json();
+    assert.deepEqual(updated.effects, [...settings.effects.slice(0, 2), customSetting]);
     useOpenAI = true;
     const startEffect = (code) => send(`/api/generations/${code}`, "booth", {method: "POST"});
     const checkEffect = (code) => send(`/api/generations/${code}`, "booth");
@@ -437,6 +469,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     storageUnavailable = false;
     assert.equal((await reset("admin")).status, 204);
     assert.equal(files.size, 0);
+    assert.deepEqual(savedSettings.get(3), customSetting);
     assert.deepEqual(await (await send("/api/prints", "admin")).json(), []);
     const nextUpload = await send("/api/uploads", null, {method:"POST", headers:{"Content-Type":"image/jpeg"}, body:original});
     assert.deepEqual(await nextUpload.json(), {code:"001"});
