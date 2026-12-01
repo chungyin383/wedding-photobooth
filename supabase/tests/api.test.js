@@ -455,10 +455,20 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     openAICalls.shift()(new Response(upstream.readable, {headers: {"Content-Type": "text/event-stream"}}));
     const encoded = Buffer.from(snapshot).toString("base64");
     const write = chunk => writer.write(new TextEncoder().encode(chunk));
+    await write(": heartbeat\n\n");
+    await write("event: future_event\ndata: " + JSON.stringify({type: "future_event"}) + "\n\n");
     for (let index = 0; index < 3; index++) {
       const partial = {type: "image_edit.partial_image", partial_image_index: index, b64_json: encoded, ...(index ? {output_format: "jpeg"} : {})};
-      await write("event: image_edit.partial_image\r\n");
-      await write("data: " + JSON.stringify(partial) + "\r\n\r\n");
+      if (index === 0) {
+        delete partial.type;
+        await write("event: image_edit.partial_image\r");
+        await write("\ndata: " + JSON.stringify(partial, null, 2).replaceAll("\n", "\r\ndata: ") + "\r\n\r");
+        await write("\n");
+      } else {
+        await write("event: image_edit.partial_image\rdata: " + JSON.stringify(partial) + "\r\r");
+        // Supply a comment so a trailing CR can be distinguished from a split CRLF.
+        await write(": heartbeat\n\n");
+      }
       assert.deepEqual(await readEvent(), {type: "preview", index, image: encoded});
     }
     const beforeFinal = await send("/api/prints/C001", "booth", {
