@@ -201,7 +201,7 @@ confirm.addEventListener('click', async () => {
     });
     element('print-code').value = (await response.json()).code;
     show('sent');
-    sentTimer = setTimeout(reset, 15_000);
+    sentTimer = setTimeout(reset, 150_000);
     element('restart').focus();
   } catch (error) {
     printMessage.textContent = error.message + ' 如需要協助，請向工作人員出示列印編號 ' + printCode + '。';
