@@ -79,7 +79,7 @@ Check the [OpenAI API supported locations](https://help.openai.com/en/articles/7
 
 ## Wedding-day controls
 
-- Edit `public/wedding.js` to update the names and date shown in all three mastheads.
+- The page mastheads use `public/wedding-masthead.webp`. If replacing the banner for another event, update the image dimensions and alt text in the page templates.
 - In Admin, open **進階工具 → 上載模式** to switch between AI and emergency direct printing. The QR URL stays the same. Direct uploads create D-prefixed jobs at 1181 × 1748 px. Existing jobs stay available. Returning guests can find their codes on the upload page. A reset invalidates the browser's saved codes.
 - Use **進階工具 → 批量匯出 ZIP** to save originals, all completed effects, and print snapshots. Desktop Chrome or Edge can stream a large ZIP directly to disk. Other browsers use an in-memory download capped at 128 MiB. The ZIP includes a text report if a photo could not be retrieved.
 - Open **進階工具 → 清空相片亭資料** to check database and private photo storage usage without starting a reset.

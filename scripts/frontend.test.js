@@ -5,11 +5,13 @@ import {test} from 'node:test';
 test('Pages build uses relative assets and contains no server bundle', async () => {
   for (const page of ['upload', 'booth', 'admin']) {
     const html = await readFile('dist/site/' + page + '.html', 'utf8');
+    assert.match(html, /src="\.\/wedding-masthead\.webp"/);
     assert.match(html, /href="\.\/style\.css"/);
     assert.match(html, new RegExp('src="\\./' + page + '\\.js"'));
     assert.doesNotMatch(html, /(?:src|href)="\//);
     if (page !== 'upload') assert.match(html, /<main[^>]* hidden>/);
   }
+  assert.deepEqual(await readFile('dist/site/wedding-masthead.webp'), await readFile('public/wedding-masthead.webp'));
   const index = await readFile('dist/site/index.html', 'utf8');
   assert.match(index, /\.\/upload\.html/);
   const config = await readFile('dist/site/config.js', 'utf8');
@@ -19,8 +21,7 @@ test('Pages build uses relative assets and contains no server bundle', async () 
 test('Supabase requests use separate role tokens and preserve response bytes', async () => {
   const source = await readFile('public/common.js', 'utf8');
   const config = "const supabaseUrl = 'https://project.supabase.co'; const supabasePublishableKey = 'public-key'; const useLocalPrototype = false;";
-  const moduleSource = source.replace("import {supabaseUrl, supabasePublishableKey, useLocalPrototype} from './config.js';", config)
-    .replace("'./wedding.js'", JSON.stringify(new URL('../public/wedding.js', import.meta.url).href));
+  const moduleSource = source.replace("import {supabaseUrl, supabasePublishableKey, useLocalPrototype} from './config.js';", config);
   const session = role => Buffer.from(JSON.stringify({role, exp: Math.floor(Date.now() / 1000) + 60})).toString('base64url') + '.signature';
   const storage = new Map([['photobooth_booth', session('booth')], ['photobooth_admin', session('admin')]]);
   const main = {hidden: true};

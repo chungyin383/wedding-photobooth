@@ -1,18 +1,6 @@
 import {supabaseUrl, supabasePublishableKey, useLocalPrototype} from './config.js';
-import {wedding} from './wedding.js';
 
 export const element = id => document.getElementById(id);
-if (typeof document !== 'undefined') {
-  const names = document.querySelector('[data-wedding-names]');
-  if (names) {
-    names.textContent = wedding.names;
-    const date = document.querySelector('[data-wedding-date]');
-    date.dateTime = wedding.date;
-    date.textContent = new Intl.DateTimeFormat('zh-HK', {
-      timeZone:'Asia/Hong_Kong', year:'numeric', month:'long', day:'numeric'
-    }).format(new Date(wedding.date));
-  }
-}
 
 export const effects = {1:'效果 A', 2:'效果 B', 3:'效果 C', 4:'直接列印'};
 
