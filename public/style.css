@@ -2,8 +2,8 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:radial-gradient(ellipse at 82% 0%,#f5e7df 0,transparent 42rem),var(--background);color:var(--ink);min-height:100vh}
-.masthead{display:flex;align-items:center;gap:12px;padding:0 max(26px,calc((100% - 1120px)/2));height:72px;border-bottom:1px solid var(--line);font-family:Georgia,serif;font-size:19px;white-space:nowrap;letter-spacing:.015em}
-.mark{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent);color:white;font-size:17px}
+.masthead{display:flex;align-items:center;justify-content:center;height:72px;padding-inline:26px;border-bottom:1px solid var(--line)}
+.masthead-image{display:block;width:min(100%,372px);height:auto}
 main{width:min(100% - 40px, 860px);margin:clamp(32px,7vw,80px) auto}
 .narrow,.lookup,.receipt{max-width:460px;margin-inline:auto}
 .admin-layout{width:min(100% - 44px,1060px)}
@@ -101,7 +101,6 @@ legend{margin-bottom:9px;padding:0}
 @media (min-width: 700px) {
   .booth .masthead {
     height: 64px;
-    padding-inline: max(32px, calc((100% - 1120px) / 2));
   }
 
   .booth-layout {
@@ -197,7 +196,6 @@ dialog::backdrop{background:#221a24a0}
 
 #live-preview{display:block;width:100%;height:auto;background:var(--paper)}
 
-.wedding-date{font:400 13px system-ui,sans-serif;color:var(--muted);margin-left:auto}
 #crop{display:block;width:auto;max-width:100%;max-height:55vh;margin-inline:auto}
 #saved-codes ul{padding-inline-start:1.4em}
 #usage div{display:flex;justify-content:space-between;gap:12px;margin-block:6px}
