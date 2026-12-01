@@ -498,7 +498,7 @@ async function generation(request, env, url, order, defer) {
 
   let current = claim.generation;
   if (claim.claimed) {
-    if (useOpenAI && defer && env.OPENAI_STREAM_PREVIEWS === "true" &&
+    if (useOpenAI && defer && env.OPENAI_STREAM_PREVIEWS !== "false" &&
         request.method === "POST" && request.headers.get("Accept") === "application/x-ndjson") {
       return streamGeneration(env, claim, order.effect, code, defer);
     }
