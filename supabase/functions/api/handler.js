@@ -1,4 +1,4 @@
-import { defaultEffectSettings, editPhoto, imageModels, imageQualities, OpenAIImageError } from "./openai-image.js";
+import { editPhoto, imageModels, imageQualities, OpenAIImageError } from "./openai-image.js";
 
 const bucket = "photobooth-private";
 const maxBytes = 4 * 1024 * 1024;
@@ -6,7 +6,7 @@ const sessionSeconds = 18 * 60 * 60;
 const encoder = new TextEncoder();
 const generationStaleMs = 150_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const effectLetters = {1: "A", 2: "B", 3: "C"};
+const directEffect = 24;
 
 class ApiError extends Error {
   constructor(message, status = 500) {
@@ -18,13 +18,16 @@ class ApiError extends Error {
 const json = (body, status = 200, headers = {}) =>
   Response.json(body, {status, headers: {"Cache-Control": "no-store", ...headers}});
 const error = (message, status, headers = {}) => json({error: message}, status, headers);
+const effectUnavailable = () => json({
+  error: "此效果已停用或不存在，請重新選擇效果。", reason: "effect_unavailable",
+}, 409);
 const loginRequired = () => error("請重新整理頁面，並由工作人員登入。", 401);
 const codeOf = (id) => String(id).padStart(3, "0");
-const formatPrintCode = (photoCode, effect) => effectLetters[effect] + photoCode;
+const formatPrintCode = (photoCode, effect) => String.fromCharCode(64 + effect) + photoCode;
 
 export function parsePrintCode(value) {
-  const current = /^([ABC])(\d{3})$/.exec(value);
-  if (current) return {photoCode: current[2], effect: "ABC".indexOf(current[1]) + 1};
+  const current = /^([A-WYZ])(\d{3})$/.exec(value);
+  if (current) return {photoCode: current[2], effect: current[1].charCodeAt(0) - 64};
   const legacy = /^(\d{3})([123])$/.exec(value);
   if (legacy) return {photoCode: legacy[1], effect: Number(legacy[2])};
   return null;
@@ -364,38 +367,57 @@ function generationResponse(generation, code) {
   });
 }
 
+const effectSettingsTable = "photobooth_effect_settings";
+const effectColumns = "effect,name,active,model,prompt,quality";
+
 async function effectSettings(env, effect) {
-  const table = "photobooth_effect_settings?select=effect,model,prompt,quality";
-  const rows = await rest(env, effect ? `${table}&effect=eq.${effect}` : table);
-  return (effect ? [effect] : [1, 2, 3]).map(number =>
-    rows.find(row => row.effect === number) ?? defaultEffectSettings(number)
-  );
+  return rest(env, `${effectSettingsTable}?select=${effectColumns}&${effect ? "effect=eq." + effect : "order=effect.asc"}`);
+}
+
+async function updateEffectSettings(env, effect, changes) {
+  const [saved] = await rest(env, `${effectSettingsTable}?effect=eq.${effect}`, {
+    method: "PATCH",
+    headers: {"Content-Type": "application/json", Prefer: "return=representation"},
+    body: JSON.stringify(changes),
+  });
+  return saved ? json(saved) : error("找不到此效果。", 404);
 }
 
 async function manageEffectSettings(request, env, effect) {
   if (!await requireRole(request, env, "admin")) return loginRequired();
-  if (request.method === "GET" && !effect) {
+  const method = request.method;
+  if (method === "GET" && !effect) {
     return json({models: imageModels, qualities: imageQualities, effects: await effectSettings(env)});
   }
-  if (request.method !== "PUT" || !effect) return error("無法處理此請求。", 405);
+  const adding = method === "POST" && !effect;
+  if (!adding && !(effect && ["PUT", "PATCH"].includes(method))) return error("無法處理此請求。", 405);
 
   const bytes = await readLimited(request, 32_768);
   const settings = bytes && await new Response(bytes).json().catch(() => null);
+  if (method === "PATCH") {
+    if (typeof settings?.active !== "boolean") return error("效果狀態無效。", 400);
+    return updateEffectSettings(env, effect, {active: settings.active});
+  }
+
   const model = settings?.model;
-  // Preserve quality when an older admin page submits only a model and prompt.
-  const quality = settings?.quality === undefined && imageModels.includes(model)
-    ? (await effectSettings(env, effect))[0].quality
-    : settings?.quality;
+  const quality = settings?.quality;
   const prompt = typeof settings?.prompt === "string" ? settings.prompt.trim() : "";
-  if (!imageModels.includes(model) || !imageQualities.includes(quality) || !prompt || prompt.length > 4000 || prompt.includes("\0")) {
+  // Previously loaded admin pages may omit the name or quality. PATCH leaves those fields intact.
+  if (!imageModels.includes(model) || ((adding || quality !== undefined) && !imageQualities.includes(quality)) ||
+      !prompt || prompt.length > 4000 || prompt.includes("\0")) {
     return error("請選擇有效模型及畫質，並輸入 1 至 4,000 字的提示詞。", 400);
   }
-  await rest(env, "photobooth_effect_settings?on_conflict=effect", {
-    method: "POST",
-    headers: {"Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal"},
-    body: JSON.stringify({effect, model, prompt, quality}),
+  const name = typeof settings?.name === "string" ? settings.name.trim() : "";
+  if ((adding || settings?.name !== undefined) && (!name || name.length > 40 || /[\u0000-\u001f\u007f]/.test(name))) {
+    return error("請輸入 1 至 40 字的效果名稱。", 400);
+  }
+  if (!adding) {
+    return updateEffectSettings(env, effect, {model, prompt, ...(name && {name}), quality});
+  }
+  const saved = await rpc(env, "photobooth_add_effect", {
+    p_name: name, p_model: model, p_prompt: prompt, p_quality: quality,
   });
-  return json({effect, model, prompt, quality});
+  return saved ? json(saved, 201) : error("所有效果編號已使用，請重新啟用現有效果。", 409);
 }
 
 async function completeGeneration(env, claim, effect, useOpenAI, onPreview) {
@@ -509,6 +531,7 @@ async function generation(request, env, url, order, defer) {
       p_candidate_path: `${crypto.randomUUID()}.jpg`,
     });
   const code = formatPrintCode(order.photoCode, order.effect);
+  if (claim?.unavailable) return effectUnavailable();
   if (!claim?.found) {
     if (lookupOnly && !url.searchParams.has("image")) {
       return error("未能生成效果。請重試，或請工作人員上載效果。", 502);
@@ -690,10 +713,12 @@ async function printQueue(request, env) {
     after = "&code=gt." + page.at(-1).code;
   }
   rows.sort((a, b) => Date.parse(b.uploaded_at) - Date.parse(a.uploaded_at) || a.code.localeCompare(b.code));
+  const names = rows.length ? new Map((await effectSettings(env)).map(item => [item.effect, item.name])) : new Map();
   return json(rows.map((row) => ({
     id: row.id,
     code: row.code,
     effect: row.effect,
+    effectName: row.effect === directEffect ? "直接列印" : names.get(row.effect),
     uploadedAt: row.uploaded_at,
     printed: row.printed,
   })));
@@ -725,6 +750,7 @@ async function saveManualEffect(request, env, order) {
   });
   if (result?.found === false) {
     await deletePhoto(env, path);
+    if (result.unavailable) return effectUnavailable();
     return error("找不到原相，請確認相片編號。", 404);
   }
   if (result?.found !== true) return error("暫時未能完成，請再試一次。", 502);
@@ -738,7 +764,7 @@ async function saveManualEffect(request, env, order) {
 
 async function photoManagement(request, env, url) {
   const path = normalizedPath(url.pathname);
-  const match = /^\/api\/media\/(originals|effects)(?:\/([A-D]?\d{3}))?$/.exec(path);
+  const match = /^\/api\/media\/(originals|effects)(?:\/([A-Z]?\d{3}))?$/.exec(path);
   if (!match) return error("找不到此頁面。", 404);
   const [, collection, code] = match;
   if (!code && request.method === "GET") {
@@ -755,7 +781,7 @@ async function photoManagement(request, env, url) {
   }
   if (!code) return error("找不到此相片。", 404);
   const order = collection === "effects" ? generationCode(code) : null;
-  if ((collection === "effects" && !order) || (collection === "originals" && !/^D?\d{3}$/.test(code))) {
+  if ((collection === "effects" && !order) || (collection === "originals" && !/^X?\d{3}$/.test(code))) {
     return error("找不到此相片。", 404);
   }
   if (request.method === "PUT" && order) return saveManualEffect(request, env, order);
@@ -798,8 +824,15 @@ async function api(request, env, url, path, waitUntil) {
     if (match && uuid.test(match[2])) return exportPhoto(env, match[1], match[2]);
     return error("找不到此相片。", 404);
   }
-  const settingsMatch = /^\/api\/admin\/effect-settings(?:\/([123]))?$/.exec(path);
-  if (settingsMatch) return manageEffectSettings(request, env, Number(settingsMatch[1]) || null);
+  const settingsMatch = /^\/api\/admin\/effect-settings(?:\/([1-9]|1[0-9]|2[0-6]))?$/.exec(path);
+  if (settingsMatch && Number(settingsMatch[1]) !== directEffect) {
+    return manageEffectSettings(request, env, Number(settingsMatch[1]) || null);
+  }
+  const boothEffects = /^\/api\/booth\/effects\/(\d{3})$/.exec(path);
+  if (boothEffects && method === "GET") {
+    if (!await requireRole(request, env, "booth")) return loginRequired();
+    return json(await rpc(env, "photobooth_available_effects", {p_code: boothEffects[1]}));
+  }
   if (path.startsWith("/api/media/")) {
     if (!await requireRole(request, env, "admin")) return loginRequired();
     if (method === "DELETE" || method === "PUT") return withPhotoWrite(env, () => photoManagement(request, env, url));
@@ -818,7 +851,7 @@ async function api(request, env, url, path, waitUntil) {
   if (method === "GET" && path === "/api/prints") return printQueue(request, env);
   const printPath = path.startsWith("/api/prints/") ? path.slice("/api/prints/".length) : "";
   const order = generationCode(printPath);
-  if (order || /^D[0-9]{3}$/.test(printPath)) {
+  if (order || /^X[0-9]{3}$/.test(printPath)) {
     const code = order ? formatPrintCode(order.photoCode, order.effect) : printPath;
     if (method === "POST" && order) {
       if (!await requireRole(request, env, "booth")) return loginRequired();
