@@ -1,4 +1,4 @@
-import { editPhoto, OpenAIImageError } from "./openai-image.js";
+import { defaultEffectSettings, editPhoto, imageModels, OpenAIImageError } from "./openai-image.js";
 
 const bucket = "photobooth-private";
 const maxBytes = 4 * 1024 * 1024;
@@ -363,13 +363,45 @@ function generationResponse(generation, code) {
   });
 }
 
+async function effectSettings(env, effect) {
+  const table = "photobooth_effect_settings?select=effect,model,prompt";
+  const rows = await rest(env, effect ? `${table}&effect=eq.${effect}` : table);
+  return (effect ? [effect] : [1, 2, 3]).map(number =>
+    rows.find(row => row.effect === number) ?? defaultEffectSettings(number)
+  );
+}
+
+async function manageEffectSettings(request, env, effect) {
+  if (!await requireRole(request, env, "admin")) return loginRequired();
+  if (request.method === "GET" && !effect) {
+    return json({models: imageModels, effects: await effectSettings(env)});
+  }
+  if (request.method !== "PUT" || !effect) return error("無法處理此請求。", 405);
+
+  const bytes = await readLimited(request, 32_768);
+  const settings = bytes && await new Response(bytes).json().catch(() => null);
+  const model = settings?.model;
+  const prompt = typeof settings?.prompt === "string" ? settings.prompt.trim() : "";
+  if (!imageModels.includes(model) || !prompt || prompt.length > 4000 || prompt.includes("\0")) {
+    return error("請選擇有效模型，並輸入 1 至 4,000 字的提示詞。", 400);
+  }
+  await rest(env, "photobooth_effect_settings?on_conflict=effect", {
+    method: "POST",
+    headers: {"Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal"},
+    body: JSON.stringify({effect, model, prompt}),
+  });
+  return json({effect, model, prompt});
+}
+
 async function completeGeneration(env, claim, effect, useOpenAI) {
   const current = claim.generation;
   let path;
   let completionStarted = false;
   try {
     const original = await readPhoto(env, claim.upload_storage_path);
-    const output = useOpenAI ? await editPhoto(env.OPENAI_API_KEY, original, effect) : mockEffect(original);
+    const output = useOpenAI
+      ? await editPhoto(env.OPENAI_API_KEY, original, (await effectSettings(env, effect))[0])
+      : mockEffect(original);
     const result = decodeEffectResponse(output);
     path = current.storage_path;
     await putPhoto(env, path, result);
@@ -632,6 +664,8 @@ async function api(request, env, url, path, waitUntil) {
   const method = request.method;
   if (path === "/api/login" && method === "POST") return login(request, env);
   if (path === "/api/admin/reset" && method === "POST") return resetPhotobooth(request, env);
+  const settingsMatch = /^\/api\/admin\/effect-settings(?:\/([123]))?$/.exec(path);
+  if (settingsMatch) return manageEffectSettings(request, env, Number(settingsMatch[1]) || null);
   if (path.startsWith("/api/media/")) {
     if (!await requireRole(request, env, "admin")) return loginRequired();
     if (method === "DELETE" || method === "PUT") return withPhotoWrite(env, () => photoManagement(request, env, url));
