@@ -111,7 +111,6 @@ async function watchLivePreview(response, attempt, wanted) {
           const image = await loadImage('data:image/jpeg;base64,' + event.image).catch(() => null);
           if (image && attempt === previewRequest) {
             drawPrintPanel(liveContext, image, panelHeight);
-            liveStatus.textContent = '正在生成效果 ' + wanted[0] + ' · 預覽 ' + (event.index + 1) + '/3';
           }
         } else if (event.type === 'ready') {
           return {id:event.id, status:'ready'};
