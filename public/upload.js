@@ -19,14 +19,14 @@ let stateRequest;
 const retryState = element('retry-state');
 const saved = element('saved-codes');
 const aiInstructions = '請在長桌上的 iPad 輸入以下編號，以查找你的相片。';
-const directInstructions = '相片已加入列印佇列。取相時請向工作人員出示列印編號。';
+const directInstructions = '相片已加入列印隊列。取相時請向工作人員出示列印編號。';
 
 function showSavedCodes() {
   const codes = state ? savedCodes(state.epoch) : [];
   const list = element('saved-code-list');
   list.replaceChildren(...codes.map(code => {
     const item = document.createElement('li');
-    item.textContent = code + (code.startsWith('D') ? '　列印編號' : '　相片編號');
+    item.textContent = code;
     return item;
   }));
   saved.hidden = codes.length === 0;
@@ -71,7 +71,7 @@ function refreshState() {
         if (image) centerCrop();
       }
       element('upload-intro').textContent = state.mode === 'direct'
-        ? '裁剪相片至明信片尺寸，提交後會直接加入列印佇列。'
+        ? '裁剪相片至明信片尺寸，提交後會直接加入列印隊列。'
         : '選擇並裁剪相片，上載後即可取得相片編號。';
       if (state.resetting) throw new Error('相片亭正重設資料，請稍後再試。');
       if (checkingReceipt && !expired) {

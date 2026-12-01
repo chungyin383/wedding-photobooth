@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f8f4ed">
-<title>列印佇列</title>
+<title>列印隊列</title>
 <link rel="stylesheet" href="./style.css">
 <script type="module" src="./admin.js"></script>
 </head>
@@ -25,7 +25,7 @@
 <div class="admin-queue">
 
 <div class="queue-heading">
-  <div><h1>列印佇列</h1><p class="intro">下載 JPEG，選擇「P 尺寸／明信片（100 × 148 毫米）」及「無邊框」，列印後更新狀態。</p></div>
+  <div><h1>列印隊列</h1><p class="intro">下載 JPEG，選擇「P 尺寸／明信片（100 × 148 毫米）」及「無邊框」，列印後更新狀態。</p></div>
   <output class="count" id="pending-count" aria-label="待列印數量">—</output>
 </div>
 <section aria-label="列印管理">
@@ -54,7 +54,7 @@
   <p class="hint">此處用於排查問題。刪除相片後無法復原。</p>
   <div class="toolbar">
     <div class="tabs" aria-label="相片類別">
-      <button type="button" id="media-originals" aria-pressed="true">上載原相</button>
+      <button type="button" id="media-originals" aria-pressed="true">原圖/button>
       <button type="button" id="media-effects" aria-pressed="false">已生成效果</button>
     </div>
     <button type="button" class="secondary" id="add-effect" hidden>上載手動效果</button>
@@ -114,7 +114,7 @@
     <h2 id="mode-title">上載模式</h2>
     <form method="dialog"><button class="secondary">關閉</button></form>
   </div>
-  <p class="hint">賓客可繼續掃描同一個 QR Code。切換後，已上載的相片及列印佇列會保留。</p>
+  <p class="hint">賓客可繼續掃描同一個 QR Code。切換後，已上載的相片及列印隊列會保留。</p>
   <form id="mode-form" hidden>
     <label for="upload-mode">賓客上載模式</label>
     <select id="upload-mode">
@@ -137,11 +137,11 @@
 </dialog>
 <dialog id="reset-dialog" aria-labelledby="reset-title">
   <h2 id="reset-title">清空相片亭資料</h2>
-  <p>此操作會永久刪除所有上載原相、生成效果、合成相片及列印紀錄。下一張相片會由 001 或 D001 開始編號。</p>
+  <p>此操作會永久刪除所有原圖、生成效果、合成相片及列印紀錄。下一張相片會由 001 或 D001 開始編號。</p>
   <dl id="usage" hidden>
     <div><dt>PostgreSQL 資料庫大小</dt><dd id="database-bytes"></dd></div>
     <div><dt>私人相片儲存空間</dt><dd id="storage-bytes"></dd></div>
-    <div><dt>上載原相</dt><dd id="original-count"></dd></div>
+    <div><dt>原圖</dt><dd id="original-count"></dd></div>
     <div><dt>已生成效果</dt><dd id="generated-count"></dd></div>
     <div><dt>列印紀錄</dt><dd id="print-count"></dd></div>
   </dl>
