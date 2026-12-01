@@ -2,3 +2,6 @@ dist/
 .env*
 !.env.example
 .sites-runtime/
+
+node_modules/
+supabase/.temp/

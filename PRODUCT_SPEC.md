@@ -4,15 +4,15 @@
 
 | Page | Access | Workflow |
 |---|---|---|
-| `/upload` | Printed wedding QR code | Choose a photo, crop and zoom it, submit it and receive a three-digit number such as `003`. |
-| `/booth` | Shared booth password, entered once on each iPad | Enter `003`, see the original, choose Effect A, B or C, generate a preview, and confirm a print. |
+| `/upload` | Printed wedding QR code | Choose a photo, crop and zoom it, submit it and receive a three-digit number such as `003`, or a print code such as `D003` in direct mode. |
+| `/booth` | Shared booth password, entered once on each iPad | Enter `003`, see the original, choose Effect A, B or C, generate a preview, and confirm a print. The success screen returns to lookup after 15 seconds or when the guest taps 完成. |
 | `/admin` | Shared booth and staff password | Pending prints first. Search by photo or print code, sort by upload time or code, download JPEG, print manually and mark as printed. Staff may return a job to pending. |
 
 Use written Traditional Chinese and preserve the prototype's iPad portrait and landscape layouts. The copy for effects is `效果 A`, `效果 B` and `效果 C`. Guests at the iPads may look up any valid photo number. Guest uploads require no account or claim code.
 
 ## Image pipeline
 
-1. Crop the uploaded photo to **1181 × 874 px**. Use that aspect ratio in the crop UI. Calculate the quality of the selected crop from the native pixels before upscaling. Accept full-resolution crops, warn below the target, and block a native crop narrower than 800 px at this aspect ratio, roughly 800 × 593.
+1. Crop the uploaded photo to **1181 × 874 px**. Use that aspect ratio in the crop UI. Calculate the quality of the selected crop from the native pixels before upscaling. Accept full-resolution crops, warn below the target, and block a native crop narrower than 800 px at this aspect ratio, roughly 800 × 593. Emergency direct printing instead uses the full 1181 × 1748 px crop and sends it straight to the print queue.
 2. Request an effect image targeting **1181 × 874 px**. The mock returns an image after about 30 seconds. Its visual appearance is immaterial. For the later OpenAI integration, request the target size where supported or the closest supported dimensions.
 3. Scale to cover and centre-crop the returned image to **1181 × 874 px**. Apply the same fill behaviour to older originals of a different ratio.
 4. Draw the original at the top and the effect at the bottom of a **1181 × 1748 px** canvas. The split is at row 874. Both images fill their panel edge to edge. The canvas determines the final dimensions. Preview and download use the same JPEG bytes. Staff select Postcard / P Size (100 × 148 mm) and Borderless on the Canon SELPHY CP1500 with RP-108.
