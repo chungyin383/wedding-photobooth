@@ -256,6 +256,7 @@ export default {
     }
     const asset = assets[path === '/' ? '/upload' : path];
     if (!asset) return new Response('找不到頁面', {status: 404});
-    return new Response(asset.body, {headers: {'Content-Type': asset.type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': role ? 'no-store' : 'no-cache'}});
+    const body = asset.base64 ? Uint8Array.from(atob(asset.base64), char => char.charCodeAt(0)) : asset.body;
+    return new Response(body, {headers: {'Content-Type': asset.type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': role ? 'no-store' : 'no-cache'}});
   }
 };
