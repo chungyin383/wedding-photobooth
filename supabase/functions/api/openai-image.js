@@ -31,7 +31,44 @@ function redact(value, key) {
   return value.replaceAll(key, "[redacted]").replace(/sk-[\w-]+/g, "[redacted]").slice(0, 1000);
 }
 
-export async function editPhoto(key, bytes, {model, prompt}) {
+async function readEditStream(response, key, onPreview) {
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
+  const requestId = redact(response.headers.get("x-request-id"), key);
+  let buffer = "";
+  try {
+    while (reader) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buffer += value;
+      let boundary;
+      while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
+        const block = buffer.slice(0, boundary.index);
+        buffer = buffer.slice(boundary.index + boundary[0].length);
+        const data = block.split(/\r?\n/)
+          .filter(line => line.startsWith("data:"))
+          .map(line => line.slice(5).trimStart()).join("\n");
+        if (!data || data === "[DONE]") continue;
+        const event = JSON.parse(data);
+        if (event.type === "image_edit.completed") return {data: [event]};
+        if (event.type === "image_edit.partial_image") onPreview(event);
+        if (event.type === "error" || event.error) {
+          const error = event.error ?? event;
+          throw new OpenAIImageError({
+            code: redact(error.code, key),
+            message: redact(error.message, key),
+            requestId,
+          });
+        }
+      }
+      if (buffer.length > 6 * 1024 * 1024) break;
+    }
+    throw new OpenAIImageError({code: "incomplete_image_stream", requestId});
+  } finally {
+    if (reader) void reader.cancel().catch(() => {});
+  }
+}
+
+export async function editPhoto(key, bytes, {model, prompt}, onPreview) {
   if (!key) {
     throw new OpenAIImageError({code: "missing_api_key", message: "OPENAI_API_KEY is missing."});
   }
@@ -44,6 +81,10 @@ export async function editPhoto(key, bytes, {model, prompt}) {
   form.set("output_format", "jpeg");
   form.set("output_compression", "85");
 
+  if (onPreview) {
+    form.set("stream", "true");
+    form.set("partial_images", "3");
+  }
   const signal = AbortSignal.timeout(95_000);
   try {
     const response = await fetch(editUrl, {
@@ -53,6 +94,9 @@ export async function editPhoto(key, bytes, {model, prompt}) {
       redirect: "error",
       signal,
     });
+    if (response.ok && onPreview && response.headers.get("Content-Type")?.includes("text/event-stream")) {
+      return await readEditStream(response, key, onPreview);
+    }
     const body = await response.json().catch(() => null);
     if (response.ok && body) return body;
     throw new OpenAIImageError({

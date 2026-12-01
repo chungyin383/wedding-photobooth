@@ -107,6 +107,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
   const savedSettings = new Map();
   const customSetting = {effect: 3, model: "gpt-image-2.6-flare", prompt: "Restyle as soft monochrome film."};
   const openAICalls = [];
+  let streamPreviews = false;
   const background = [];
   const leases = new Set();
   let nextCode = 1;
@@ -126,6 +127,8 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
       assert.equal(options.body.get("quality"), "low");
       assert.equal(options.body.get("output_format"), "jpeg");
       assert.equal(options.body.get("image").type, "image/jpeg");
+      assert.equal(options.body.get("stream"), streamPreviews ? "true" : null);
+      assert.equal(options.body.get("partial_images"), streamPreviews ? "3" : null);
       const {promise, resolve} = Promise.withResolvers();
       openAICalls.push(resolve);
       return promise;
@@ -312,7 +315,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
           ...options.headers,
         },
       },
-    ), useOpenAI ? {...env, OPENAI_API_KEY: openAIKey, OPENAI_IMAGE_PROVIDER: "openai"} : env,
+    ), useOpenAI ? {...env, OPENAI_API_KEY: openAIKey, OPENAI_IMAGE_PROVIDER: "openai", OPENAI_STREAM_PREVIEWS: String(streamPreviews)} : env,
     (work) => background.push(work));
     const original = Uint8Array.of(255, 216, 1, 2, 255, 217);
     const snapshot = Uint8Array.of(255, 216, 7, 8, 255, 217);
@@ -436,6 +439,40 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     assert.equal(log[0][2].code, "billing_hard_limit_reached");
     assert.equal(JSON.stringify(log).includes(openAIKey), false);
     assert.equal((await checkEffect("C001")).status, 502);
+    streamPreviews = true;
+    const stream = await send("/api/generations/C001", "booth", {
+      method: "POST", headers: {Accept: "application/x-ndjson"},
+    });
+    assert.match(stream.headers.get("Content-Type"), /application\/x-ndjson/);
+    const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    const readEvent = async () => JSON.parse((await reader.read()).value);
+    const pendingEvent = await readEvent();
+    assert.equal(pendingEvent.type, "pending");
+    assert.equal((await send(`/api/generations/C001?image=${pendingEvent.id}`, "booth")).status, 409);
+    assert.equal(openAICalls.length, 1);
+    const upstream = new TransformStream();
+    const writer = upstream.writable.getWriter();
+    openAICalls.shift()(new Response(upstream.readable, {headers: {"Content-Type": "text/event-stream"}}));
+    const encoded = Buffer.from(snapshot).toString("base64");
+    const write = chunk => writer.write(new TextEncoder().encode(chunk));
+    for (let index = 0; index < 3; index++) {
+      const partial = {type: "image_edit.partial_image", partial_image_index: index, b64_json: encoded, output_format: "jpeg"};
+      await write("event: image_edit.partial_image\r\n");
+      await write("data: " + JSON.stringify(partial) + "\r\n\r\n");
+      assert.deepEqual(await readEvent(), {type: "preview", index, image: encoded});
+    }
+    const beforeFinal = await send("/api/prints/C001", "booth", {
+      method: "POST", body: snapshot,
+      headers: {"Content-Type":"image/jpeg", "X-Generation-Id":pendingEvent.id},
+    });
+    assert.equal(beforeFinal.status, 409);
+    await write("data: " + JSON.stringify({type: "image_edit.completed", b64_json: encoded}) + "\n\n");
+    assert.deepEqual(await readEvent(), {type: "ready", id: pendingEvent.id});
+    await background.shift();
+    assert.equal(leases.size, 0);
+    assert.equal((await (await checkEffect("C001")).json()).status, "ready");
+    assert.equal((await send("/api/media/effects/C001", "admin", {method:"DELETE"})).status, 204);
+    streamPreviews = false;
     assert.equal((await manual("C001")).status, 200);
     assert.equal((await (await startEffect("C001")).json()).status, "ready");
     assert.equal(openAICalls.length, 0);

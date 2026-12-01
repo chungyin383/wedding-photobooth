@@ -194,3 +194,5 @@ dialog::backdrop{background:#221a24a0}
 #effect-settings-form label{display:block;margin:12px 0 4px}
 #effect-settings-form select,#settings-prompt{width:100%}
 #settings-prompt{display:block;resize:vertical;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:10px}
+
+#live-preview{display:block;width:100%;height:auto;background:var(--paper)}

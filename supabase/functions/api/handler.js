@@ -393,14 +393,14 @@ async function manageEffectSettings(request, env, effect) {
   return json({effect, model, prompt});
 }
 
-async function completeGeneration(env, claim, effect, useOpenAI) {
+async function completeGeneration(env, claim, effect, useOpenAI, onPreview) {
   const current = claim.generation;
   let path;
   let completionStarted = false;
   try {
     const original = await readPhoto(env, claim.upload_storage_path);
     const output = useOpenAI
-      ? await editPhoto(env.OPENAI_API_KEY, original, (await effectSettings(env, effect))[0])
+      ? await editPhoto(env.OPENAI_API_KEY, original, (await effectSettings(env, effect))[0], onPreview)
       : mockEffect(original);
     const result = decodeEffectResponse(output);
     path = current.storage_path;
@@ -441,6 +441,41 @@ async function completeGeneration(env, claim, effect, useOpenAI) {
   }
 }
 
+function streamGeneration(env, claim, effect, code, defer) {
+  let output;
+  const body = new ReadableStream({
+    start(controller) { output = controller; },
+    cancel() { output = undefined; },
+  });
+  const send = event => {
+    output?.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+  };
+
+  send({type: "pending", code, id: claim.generation.id});
+  let lastPreview = -1;
+  const work = completeGeneration(env, claim, effect, true, event => {
+    const index = event.partial_image_index;
+    if (!output || event.output_format !== "jpeg" || !Number.isInteger(index) ||
+        index <= lastPreview || index > 2 || typeof event.b64_json !== "string" ||
+        event.b64_json.length > Math.ceil(maxBytes / 3) * 4) return;
+    lastPreview = index;
+    send({type: "preview", index, image: event.b64_json});
+  }).then(
+    result => send({type: "ready", id: result.id}),
+    failure => {
+      console.error("Background generation ended without an image", claim.generation.id, failure.status ?? 500);
+      send({type: "error", error: failure instanceof ApiError ? failure.message : "未能生成效果。請重試。"});
+    },
+  ).finally(() => output?.close());
+
+  defer(work);
+  return new Response(body, {headers: {
+    "Content-Type": "application/x-ndjson; charset=utf-8",
+    "Cache-Control": "no-store, no-transform",
+    "X-Accel-Buffering": "no",
+  }});
+}
+
 async function generation(request, env, url, order, defer) {
   const useOpenAI = env.OPENAI_IMAGE_PROVIDER === "openai";
   const lookupOnly = useOpenAI && request.method === "GET";
@@ -463,6 +498,10 @@ async function generation(request, env, url, order, defer) {
 
   let current = claim.generation;
   if (claim.claimed) {
+    if (useOpenAI && defer && env.OPENAI_STREAM_PREVIEWS !== "false" &&
+        request.method === "POST" && request.headers.get("Accept") === "application/x-ndjson") {
+      return streamGeneration(env, claim, order.effect, code, defer);
+    }
     const work = completeGeneration(env, claim, order.effect, useOpenAI);
     if (useOpenAI && defer) {
       defer(work.catch((failure) => {

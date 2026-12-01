@@ -38,8 +38,18 @@
     </div>
   </div>
 </section>
+<section id="generating" hidden>
+  <h1>生成相片效果</h1>
+  <div class="preview-layout">
+    <figure class="print-preview"><canvas id="live-preview" aria-label="原相及生成中的效果"></canvas></figure>
+    <div class="preview-actions">
+      <p id="live-preview-status" class="message" role="status"></p>
+      <button class="secondary wide" id="leave-generation">返回選擇效果</button>
+    </div>
+  </div>
+</section>
 <section id="preview" hidden>
-  <h1>列印預覽</h1>
+  <h1>生成完成</h1>
   <div class="preview-layout">
     <figure class="print-preview"><img id="composite"></figure>
     <div class="preview-actions">

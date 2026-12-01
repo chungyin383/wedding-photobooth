@@ -11,13 +11,19 @@ const confirm = element('confirm');
 const change = element('change');
 const original = element('original');
 const composite = element('composite');
+const livePreview = element('live-preview');
+const liveStatus = element('live-preview-status');
+livePreview.width = printWidth;
+livePreview.height = printHeight;
+const liveContext = livePreview.getContext('2d', {alpha:false});
 const styleMessage = element('style-message');
 const printMessage = element('print-message');
 let code, originalUrl, previewUrl, printCode, generationId, jpeg;
 let previewRequest = 0;
+let generationRequest;
 
 function show(id) {
-  for (const section of ['lookup', 'styles', 'preview', 'sent']) {
+  for (const section of ['lookup', 'styles', 'generating', 'preview', 'sent']) {
     element(section).hidden = section !== id;
   }
   window.scrollTo(0, 0);
@@ -25,6 +31,8 @@ function show(id) {
 
 function stopWaiting() {
   previewRequest++;
+  generationRequest?.abort();
+  generationRequest = null;
   generate.disabled = false;
   generate.textContent = '生成預覽';
   styleMessage.textContent = '';
@@ -73,8 +81,54 @@ element('lookup-form').addEventListener('submit', async event => {
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+async function watchLivePreview(response, attempt, wanted) {
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  let pending;
+  try {
+    while (attempt === previewRequest) {
+      let chunk;
+      try {
+        chunk = await reader.read();
+      } catch (error) {
+        if (pending && attempt === previewRequest) return pending;
+        throw error;
+      }
+      if (chunk.done) break;
+      buffer += chunk.value;
+      let newline;
+      while (attempt === previewRequest && (newline = buffer.indexOf('\n')) !== -1) {
+        const event = JSON.parse(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+        if (event.type === 'pending') {
+          pending = {id:event.id, status:'pending', indeterminate:true, remainingMs:1000};
+          liveContext.fillStyle = '#f8f4ed';
+          liveContext.fillRect(0, 0, printWidth, printHeight);
+          drawPrintPanel(liveContext, original, 0);
+          liveStatus.textContent = '正在生成效果 ' + wanted[0] + '…';
+          show('generating');
+        } else if (event.type === 'preview' && pending) {
+          const image = await loadImage('data:image/jpeg;base64,' + event.image).catch(() => null);
+          if (image && attempt === previewRequest) {
+            drawPrintPanel(liveContext, image, panelHeight);
+          }
+        } else if (event.type === 'ready') {
+          return {id:event.id, status:'ready'};
+        } else if (event.type === 'error') {
+          throw Object.assign(new Error(event.error), {status:502});
+        }
+      }
+    }
+    return pending;
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+}
+
 generate.addEventListener('click', async () => {
   const attempt = ++previewRequest;
+  const controller = new AbortController();
+  generationRequest = controller;
   const selected = document.querySelector('[name=effect]:checked').value;
   const wanted = formatPrintCode(code, selected);
   const path = '/api/generations/' + wanted;
@@ -82,7 +136,14 @@ generate.addEventListener('click', async () => {
   generate.textContent = '生成中…';
   styleMessage.textContent = '正在準備預覽…';
   try {
-    let result = await (await request(path, {method:'POST'})).json();
+    const start = await request(path, {
+      method:'POST', headers:{Accept:'application/x-ndjson'}, signal:controller.signal,
+    });
+    if (attempt !== previewRequest) return;
+    const streaming = start.headers.get('Content-Type')?.includes('application/x-ndjson');
+    let result = streaming ? await watchLivePreview(start, attempt, wanted) : await start.json();
+    if (attempt !== previewRequest) return;
+    if (!result) result = await (await request(path)).json();
     while (attempt === previewRequest && result.status === 'pending') {
       styleMessage.textContent = result.indeterminate
         ? '正在生成效果 ' + wanted[0] + '…'
@@ -121,7 +182,8 @@ generate.addEventListener('click', async () => {
     show('preview');
   } catch (error) {
     if (attempt !== previewRequest) return;
-    generate.disabled = false;
+    stopWaiting();
+    show('styles');
     generate.textContent = '重試預覽';
     styleMessage.textContent = error.status ? error.message : '未能準備預覽，請重試。';
   }
@@ -148,5 +210,9 @@ confirm.addEventListener('click', async () => {
 
 document.querySelectorAll('[name=effect]').forEach(option => option.addEventListener('change', stopWaiting));
 change.addEventListener('click', () => show('styles'));
+element('leave-generation').addEventListener('click', () => {
+  stopWaiting();
+  show('styles');
+});
 element('restart').addEventListener('click', reset);
 element('new-lookup').addEventListener('click', reset);
