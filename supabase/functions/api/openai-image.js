@@ -98,7 +98,10 @@ export async function editPhoto(key, bytes, {model, prompt}, onPreview) {
       return await readEditStream(response, key, onPreview);
     }
     const body = await response.json().catch(() => null);
-    if (response.ok && body) return body;
+    if (response.ok && body) {
+      if (onPreview) console.info("OpenAI returned an image without an event stream", model, redact(response.headers.get("x-request-id"), key));
+      return body;
+    }
     throw new OpenAIImageError({
       status: response.status,
       type: redact(body?.error?.type, key),

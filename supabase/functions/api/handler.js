@@ -453,20 +453,35 @@ function streamGeneration(env, claim, effect, code, defer) {
 
   send({type: "pending", code, id: claim.generation.id});
   let lastPreview = -1;
+  let forwarded = 0;
+  const partials = [];
+  const start = Date.now();
   const work = completeGeneration(env, claim, effect, true, event => {
     const index = event.partial_image_index;
-    if (!output || event.output_format !== "jpeg" || !Number.isInteger(index) ||
-        index <= lastPreview || index > 2 || typeof event.b64_json !== "string" ||
-        event.b64_json.length > Math.ceil(maxBytes / 3) * 4) return;
+    const image = event.b64_json;
+    // A JPEG starts with FF D8 FF ("/9j/" in base64), even if the event omits format metadata.
+    const jpeg = typeof image === "string" && image.startsWith("/9j/");
+    const deliver = Boolean(output) && jpeg && Number.isInteger(index) &&
+      index > lastPreview && index <= 2 && image.length <= Math.ceil(maxBytes / 3) * 4;
+    if (partials.length < 6) {
+      partials.push({index: Number.isInteger(index) ? index : null, jpeg,
+        bytesEncoded: typeof image === "string" ? image.length : 0, passedMs: Date.now() - start, forwarded: deliver});
+    }
+    if (!deliver) return;
     lastPreview = index;
-    send({type: "preview", index, image: event.b64_json});
+    send({type: "preview", index, image});
+    forwarded++;
   }).then(
     result => send({type: "ready", id: result.id}),
     failure => {
       console.error("Background generation ended without an image", claim.generation.id, failure.status ?? 500);
       send({type: "error", error: failure instanceof ApiError ? failure.message : "未能生成效果。請重試。"});
     },
-  ).finally(() => output?.close());
+  ).finally(() => {
+    console.info("Photo preview stream finished", code, claim.generation.id,
+      JSON.stringify({partials, forwarded, passedMs: Date.now() - start, viewerConnected: Boolean(output)}));
+    output?.close();
+  });
 
   defer(work);
   return new Response(body, {headers: {
