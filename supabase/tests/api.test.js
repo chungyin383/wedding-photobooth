@@ -318,7 +318,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     ), useOpenAI ? {...env, OPENAI_API_KEY: openAIKey, OPENAI_IMAGE_PROVIDER: "openai", OPENAI_STREAM_PREVIEWS: String(streamPreviews)} : env,
     (work) => background.push(work));
     const original = Uint8Array.of(255, 216, 1, 2, 255, 217);
-    const snapshot = Uint8Array.of(255, 216, 7, 8, 255, 217);
+    const snapshot = Uint8Array.of(255, 216, 255, 224, 255, 217);
     const uploaded = await send("/api/uploads", null, {method: "POST", headers: {"Content-Type": "image/jpeg"}, body: original});
     assert.equal(uploaded.status, 201);
     assert.deepEqual(await uploaded.json(), {code: "001"});
@@ -456,7 +456,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     const encoded = Buffer.from(snapshot).toString("base64");
     const write = chunk => writer.write(new TextEncoder().encode(chunk));
     for (let index = 0; index < 3; index++) {
-      const partial = {type: "image_edit.partial_image", partial_image_index: index, b64_json: encoded, output_format: "jpeg"};
+      const partial = {type: "image_edit.partial_image", partial_image_index: index, b64_json: encoded, ...(index ? {output_format: "jpeg"} : {})};
       await write("event: image_edit.partial_image\r\n");
       await write("data: " + JSON.stringify(partial) + "\r\n\r\n");
       assert.deepEqual(await readEvent(), {type: "preview", index, image: encoded});
