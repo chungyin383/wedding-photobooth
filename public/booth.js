@@ -21,6 +21,7 @@ const printMessage = element('print-message');
 let code, originalUrl, previewUrl, printCode, generationId, jpeg;
 let previewRequest = 0;
 let generationRequest;
+let sentTimer;
 
 function show(id) {
   for (const section of ['lookup', 'styles', 'generating', 'preview', 'sent']) {
@@ -39,6 +40,7 @@ function stopWaiting() {
 }
 
 function reset() {
+  clearTimeout(sentTimer);
   stopWaiting();
   if (originalUrl) URL.revokeObjectURL(originalUrl);
   if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -199,6 +201,7 @@ confirm.addEventListener('click', async () => {
     });
     element('print-code').value = (await response.json()).code;
     show('sent');
+    sentTimer = setTimeout(reset, 15_000);
     element('restart').focus();
   } catch (error) {
     printMessage.textContent = error.message + ' 如需要協助，請向工作人員出示列印編號 ' + printCode + '。';

@@ -1,5 +1,7 @@
+import {useLocalPrototype} from './config.js';
+import {savedCodes, saveCode} from './guest-receipts.js';
 import {element, loadImage, request, toJpeg} from './common.js';
-import {cropQuality} from './print-layout.js';
+import {cropQuality, panelHeight, printHeight} from './print-layout.js';
 
 const file = element('file');
 const canvas = element('crop');
@@ -11,6 +13,82 @@ const submit = element('submit');
 const message = element('message');
 const qualityMessage = element('crop-quality');
 let busy = false;
+let state;
+let submissionId;
+let stateRequest;
+const retryState = element('retry-state');
+const saved = element('saved-codes');
+const aiInstructions = '請在長桌上的 iPad 輸入以下編號，以查找你的相片。';
+const directInstructions = '相片已加入列印佇列。取相時請向工作人員出示列印編號。';
+
+function showSavedCodes() {
+  const codes = state ? savedCodes(state.epoch) : [];
+  const list = element('saved-code-list');
+  list.replaceChildren(...codes.map(code => {
+    const item = document.createElement('li');
+    item.textContent = code + (code.startsWith('D') ? '　列印編號' : '　相片編號');
+    return item;
+  }));
+  saved.hidden = codes.length === 0;
+}
+
+function centerCrop() {
+  zoom.value = zoom.dataset.previous = 1;
+  const ratio = scale();
+  x = (canvas.width - image.naturalWidth * ratio) / 2;
+  y = (canvas.height - image.naturalHeight * ratio) / 2;
+  draw();
+  updateQuality();
+}
+
+function refreshState() {
+  if (stateRequest) return stateRequest;
+  saved.hidden = file.disabled = true;
+  const receipt = element('receipt');
+  const checkingReceipt = !receipt.hidden;
+  if (checkingReceipt) {
+    receipt.hidden = true;
+    element('choose').hidden = false;
+  }
+  if (image) submit.disabled = true;
+  retryState.hidden = true;
+  stateRequest = (async () => {
+    try {
+      const next = useLocalPrototype ? {mode:'ai', epoch:'prototype', revision:0}
+        : await (await request('/api/upload-state', {cache:'no-store'})).json();
+      const expired = state && next.epoch !== state.epoch;
+      if (expired) {
+        element('receipt').hidden = true;
+        element('choose').hidden = false;
+        message.textContent = '相片亭已重設，之前的相片編號已失效。';
+      }
+      if (state?.epoch !== next.epoch) submissionId = null;
+      state = next;
+      showSavedCodes();
+      const height = state.mode === 'direct' ? printHeight : panelHeight;
+      if (canvas.height !== height) {
+        canvas.height = height;
+        if (image) centerCrop();
+      }
+      element('upload-intro').textContent = state.mode === 'direct'
+        ? '裁剪相片至明信片尺寸，提交後會直接加入列印佇列。'
+        : '選擇並裁剪相片，上載後即可取得相片編號。';
+      if (state.resetting) throw new Error('相片亭正重設資料，請稍後再試。');
+      if (checkingReceipt && !expired) {
+        receipt.hidden = false;
+        element('choose').hidden = true;
+      }
+      file.disabled = false;
+      if (image) updateQuality();
+      return true;
+    } catch (failure) {
+      message.textContent = failure.message;
+      retryState.hidden = false;
+      return false;
+    }
+  })().finally(() => {stateRequest = null;});
+  return stateRequest;
+}
 
 const qualityMessages = {
   low: '裁剪後的相片解像度不足，請縮小裁剪倍率或更換相片。',
@@ -24,10 +102,10 @@ function scale() {
 }
 
 function updateQuality() {
-  const quality = cropQuality(image.naturalWidth, image.naturalHeight, Number(zoom.value));
+  const quality = cropQuality(image.naturalWidth, image.naturalHeight, Number(zoom.value), canvas.height);
   qualityMessage.textContent = qualityMessages[quality];
   qualityMessage.classList.toggle('quality-warning', quality === 'soft');
-  submit.disabled = busy || quality === 'low';
+  submit.disabled = busy || file.disabled || quality === 'low';
 }
 
 function draw() {
@@ -48,13 +126,8 @@ file.addEventListener('change', async () => {
   message.textContent = '';
   try {
     image = await loadImage(url);
-    zoom.value = 1;
-    zoom.dataset.previous = 1;
-    const ratio = scale();
-    x = (canvas.width - image.naturalWidth * ratio) / 2;
-    y = (canvas.height - image.naturalHeight * ratio) / 2;
-    draw();
-    updateQuality();
+    submissionId = null;
+    centerCrop();
     picker.hidden = true;
     editor.hidden = false;
   } catch {
@@ -98,13 +171,23 @@ submit.addEventListener('click', async () => {
   submit.textContent = '上載中…';
   message.textContent = '';
   try {
-    const response = await request('/api/uploads', {method:'POST', body:await toJpeg(canvas)});
-    element('upload-code').value = (await response.json()).code;
+    const headers = useLocalPrototype ? {} : {
+      'X-Upload-Session': [state.mode, state.epoch, state.revision].join(':'),
+      'X-Submission-Id': submissionId ??= crypto.randomUUID(),
+    };
+    const response = await request('/api/uploads', {method:'POST', headers, body:await toJpeg(canvas)});
+    const result = await response.json();
+    const code = result.code;
+    saveCode(result.epoch ?? state.epoch, code);
+    showSavedCodes();
+    element('receipt-instructions').textContent = code.startsWith('D') ? directInstructions : aiInstructions;
+    element('upload-code').value = code;
     element('choose').hidden = true;
     element('receipt').hidden = false;
     element('again').focus();
   } catch (failure) {
     message.textContent = failure.message;
+    if (failure.reason === 'upload_session_changed') await refreshState();
   } finally {
     busy = false;
     element('replace').disabled = zoom.disabled = false;
@@ -115,8 +198,19 @@ submit.addEventListener('click', async () => {
 
 element('again').addEventListener('click', () => {
   image = null;
+  submissionId = null;
+  message.textContent = '';
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   editor.hidden = element('receipt').hidden = true;
   picker.hidden = element('choose').hidden = false;
   file.focus();
 });
+
+retryState.addEventListener('click', refreshState);
+window.addEventListener('pageshow', event => {
+  if (event.persisted && !busy) void refreshState();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !busy) void refreshState();
+});
+void refreshState();

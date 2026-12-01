@@ -196,3 +196,10 @@ dialog::backdrop{background:#221a24a0}
 #settings-prompt{display:block;resize:vertical;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:10px}
 
 #live-preview{display:block;width:100%;height:auto;background:var(--paper)}
+
+.wedding-date{font:400 13px system-ui,sans-serif;color:var(--muted);margin-left:auto}
+#crop{display:block;width:auto;max-width:100%;max-height:55vh;margin-inline:auto}
+#saved-codes ul{padding-inline-start:1.4em}
+#usage div{display:flex;justify-content:space-between;gap:12px;margin-block:6px}
+#usage dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+#export-progress{display:block;width:100%;margin-top:12px}

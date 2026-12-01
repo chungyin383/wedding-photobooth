@@ -1,3 +1,4 @@
+import {browserZipLimit, exportBytes, writePhotoZip} from './bulk-export.js';
 import {useLocalPrototype} from './config.js';
 import {element, effects, loadImage, request, requireRole, toJpeg} from './common.js';
 import {drawPrintPanel, panelHeight, printWidth} from './print-layout.js';
@@ -162,7 +163,7 @@ function render() {
   const matching = records.filter(order => {
     if (order.printed !== printed) return false;
     const photoCode = order.code.slice(1);
-    return order.code.startsWith(query) || photoCode.startsWith(query) || photoCode + order.effect === query;
+    return order.code.startsWith(query) || photoCode.startsWith(query) || (order.effect !== 4 && photoCode + order.effect === query);
   });
   if (sort.value === 'code') matching.sort((a, b) => a.code.localeCompare(b.code));
   if (sort.value === 'old') matching.sort((a, b) => a.uploadedAt.localeCompare(b.uploadedAt) || a.code.localeCompare(b.code));
@@ -208,7 +209,7 @@ async function refresh(manual = false) {
 }
 
 search.addEventListener('input', () => {
-  search.value = search.value.toUpperCase().replace(/[^A-C0-9]/g, '');
+  search.value = search.value.toUpperCase().replace(/[^A-D0-9]/g, '');
   render();
 });
 sort.addEventListener('change', render);
@@ -432,6 +433,20 @@ let resetId;
 element('open-reset').addEventListener('click', () => {
   resetDialog.returnValue = 'cancel';
   resetDialog.showModal();
+  if (useLocalPrototype) return;
+  const usage = element('usage');
+  const status = element('usage-message');
+  usage.hidden = true;
+  status.textContent = '正在載入使用量…';
+  void request('/api/admin/usage').then(response => response.json()).then(data => {
+    element('database-bytes').textContent = formatBytes(data.databaseBytes);
+    element('storage-bytes').textContent = formatBytes(data.storageBytes);
+    element('original-count').textContent = data.originals;
+    element('generated-count').textContent = data.generated;
+    element('print-count').textContent = data.prints;
+    usage.hidden = false;
+    status.textContent = data.unknownObjectSizes ? data.unknownObjectSizes + ' 個檔案未有大小紀錄。' : '';
+  }).catch(error => {status.textContent = error.message;});
 });
 resetDialog.addEventListener('close', () => {
   if (resetDialog.returnValue !== 'continue') return;
@@ -463,7 +478,7 @@ element('reset-confirm-form').addEventListener('submit', async event => {
     search.value = '';
     printed = false;
     render();
-    message.textContent = '已清空相片亭資料，下一張相片編號為 001。';
+    message.textContent = '已清空相片亭資料，下一張相片編號為 001 或 D001。';
     resetConfirmDialog.close();
   } catch (error) {
     resetMessage.textContent = error.message;
@@ -477,6 +492,7 @@ const effectSettingsDialog = element('effect-settings-dialog');
 const effectSettingsForm = element('effect-settings-form');
 const settingsEffect = element('settings-effect');
 const settingsModel = element('settings-model');
+const settingsQuality = element('settings-quality');
 const settingsPrompt = element('settings-prompt');
 const settingsMessage = element('effect-settings-message');
 const settingsControls = Array.from(effectSettingsForm.elements);
@@ -486,6 +502,7 @@ let settingsBusy = false;
 function showEffectSettings() {
   const current = effectDrafts.get(Number(settingsEffect.value));
   settingsModel.value = current.model;
+  settingsQuality.value = current.quality;
   settingsPrompt.value = current.prompt;
   settingsMessage.textContent = '';
 }
@@ -499,9 +516,11 @@ openEffectSettings.addEventListener('click', async () => {
   effectSettingsDialog.showModal();
   try {
     const response = await request('/api/admin/effect-settings');
-    const {models, effects: saved} = await response.json();
+    const {models, qualities, effects: saved} = await response.json();
     effectDrafts = new Map(saved.map(settings => [settings.effect, settings]));
     settingsModel.replaceChildren(...models.map(model => new Option(model, model)));
+    const labels = {low:'低（Low）', medium:'中（Medium）', high:'高（High）'};
+    settingsQuality.replaceChildren(...qualities.map(quality => new Option(labels[quality], quality)));
     showEffectSettings();
     effectSettingsForm.hidden = false;
   } catch (error) {
@@ -513,9 +532,10 @@ openEffectSettings.addEventListener('click', async () => {
 
 settingsEffect.addEventListener('change', showEffectSettings);
 effectSettingsForm.addEventListener('input', event => {
-  if (event.target !== settingsModel && event.target !== settingsPrompt) return;
+  if (![settingsModel, settingsQuality, settingsPrompt].includes(event.target)) return;
   const current = effectDrafts.get(Number(settingsEffect.value));
   current.model = settingsModel.value;
+  current.quality = settingsQuality.value;
   current.prompt = settingsPrompt.value;
   settingsMessage.textContent = '未儲存的更改';
 });
@@ -540,5 +560,124 @@ effectSettingsForm.addEventListener('submit', async event => {
   } finally {
     settingsBusy = false;
     settingsControls.forEach(control => {control.disabled = false;});
+  }
+});
+
+function formatBytes(bytes) {
+  const count = new Intl.NumberFormat('zh-HK').format(bytes);
+  if (bytes < 1024) return count + ' 位元組';
+  const [unit, divisor] = bytes < 1024 * 1024 ? ['KiB', 1024] : ['MiB', 1024 * 1024];
+  return (bytes / divisor).toFixed(2) + ' ' + unit + '（' + count + ' 位元組）';
+}
+
+const modeForm = element('mode-form');
+const modeSelect = element('upload-mode');
+const modeMessage = element('mode-message');
+const modeDialog = element('mode-dialog');
+const openMode = element('open-mode');
+let modeState;
+let modeBusy = false;
+
+async function loadMode() {
+  modeForm.hidden = true;
+  modeMessage.textContent = '正在載入上載模式…';
+  try {
+    modeState = await (await request('/api/upload-state')).json();
+    modeSelect.value = modeState.mode;
+    modeForm.hidden = modeState.resetting;
+    modeMessage.textContent = modeState.resetting ? '相片亭正重設資料，請稍後再試。' : '';
+  } catch (error) {
+    modeMessage.textContent = error.message;
+  }
+}
+
+openMode.hidden = useLocalPrototype;
+openMode.addEventListener('click', async () => {
+  if (modeBusy) return;
+  modeBusy = true;
+  modeDialog.showModal();
+  await loadMode();
+  modeBusy = false;
+});
+
+modeForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (modeBusy) return;
+  modeBusy = true;
+  const button = modeForm.querySelector('button');
+  button.disabled = modeSelect.disabled = true;
+  modeMessage.textContent = '正在切換模式…';
+  try {
+    modeState = await (await request('/api/admin/upload-mode', {
+      method:'PUT', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({mode:modeSelect.value, revision:modeState.revision}),
+    })).json();
+    modeSelect.value = modeState.mode;
+    modeMessage.textContent = '已套用' + (modeState.mode === 'direct' ? '緊急直接列印' : 'AI 效果') + '模式。';
+  } catch (error) {
+    if (error.status === 409) await loadMode();
+    modeMessage.textContent = error.message;
+  } finally {
+    modeBusy = false;
+    button.disabled = modeSelect.disabled = false;
+  }
+});
+
+const openExport = element('open-export');
+const exportDialog = element('export-dialog');
+const startExport = element('start-export');
+const closeExport = element('close-export');
+const exportProgress = element('export-progress');
+const exportMessage = element('export-message');
+
+openExport.hidden = useLocalPrototype;
+openExport.addEventListener('click', () => exportDialog.showModal());
+exportDialog.addEventListener('cancel', event => {
+  if (startExport.disabled) event.preventDefault();
+});
+startExport.addEventListener('click', async () => {
+  startExport.disabled = closeExport.disabled = true;
+  exportProgress.hidden = true;
+  exportMessage.textContent = '正在準備匯出…';
+  const filename = 'photobooth-' + new Date().toISOString().replace(/[:.]/g, '-') + '.zip';
+  let writable;
+  try {
+    // The native save dialog must start directly from the click on supporting browsers.
+    const file = window.showSaveFilePicker ? await window.showSaveFilePicker({
+      suggestedName:filename,
+      types:[{description:'ZIP', accept:{'application/zip':['.zip']}}],
+    }) : null;
+    const entries = await (await request('/api/admin/export')).json();
+    if (!entries.length) {
+      exportMessage.textContent = '目前沒有相片可匯出。';
+      return;
+    }
+    if (!file && exportBytes(entries) > browserZipLimit) {
+      throw new Error('此匯出超出瀏覽器下載上限，請在桌面版 Chrome 或 Edge 匯出。');
+    }
+    await import('./zip-core.min.js');
+    const {BlobWriter, ZipWriter} = globalThis.zip;
+    writable = file ? await file.createWritable() : null;
+    const zip = new ZipWriter(writable ?? new BlobWriter('application/zip'), {level:0, useWebWorkers:false});
+    exportProgress.hidden = false;
+    exportProgress.max = entries.length;
+    exportProgress.value = 0;
+    const {archive, failed} = await writePhotoZip(entries, zip, async entry => {
+      const path = '/api/admin/export/' + entry.kind + '/' + entry.id;
+      return (await request(path, {signal:AbortSignal.timeout(30_000)})).blob();
+    }, (done, failures) => {
+      exportProgress.value = done;
+      exportMessage.textContent = '已處理 ' + done + '/' + entries.length + ' 張，' + failures + ' 張下載失敗。';
+    }, file ? Infinity : browserZipLimit);
+    writable = null;
+    if (!file) downloadPhoto(archive, filename);
+    exportMessage.textContent = failed.length
+      ? '已匯出 ' + (entries.length - failed.length) + ' 張。' + failed.length + ' 張下載失敗，詳情見 ZIP 內的 failed-downloads.txt。'
+      : '已匯出 ' + entries.length + ' 張。';
+  } catch (error) {
+    if (writable) await writable.abort().catch(() => {});
+    exportMessage.textContent = error.name === 'AbortError' ? '已取消匯出。' : error.message;
+  } finally {
+    startExport.disabled = closeExport.disabled = false;
   }
 });
