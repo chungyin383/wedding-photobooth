@@ -7,6 +7,9 @@ export const imageModels = [
   "gpt-image-2.6-sunburst",
 ];
 
+export const imageQualities = ["low", "medium", "high"];
+export const imageTimeoutMs = {low: 95_000, medium: 125_000, high: 125_000};
+
 const styles = {
   1: "Render the photo as a hand-painted watercolor illustration on textured paper, with soft edges and warm colors.",
   2: "Render the photo as a colorful retro pop-art print with bold outlines, halftone shading, and a limited palette.",
@@ -16,7 +19,7 @@ const styles = {
 const framing = " Preserve the number of people, their likenesses, poses, clothing, and framing. Keep the composition landscape, with the subjects away from the edges for a print crop. Do not add text or extra people.";
 
 export function defaultEffectSettings(effect) {
-  return {effect, model: imageModels[0], prompt: styles[effect] + framing};
+  return {effect, model: imageModels[0], prompt: styles[effect] + framing, quality: "low"};
 }
 
 export class OpenAIImageError extends Error {
@@ -31,44 +34,94 @@ function redact(value, key) {
   return value.replaceAll(key, "[redacted]").replace(/sk-[\w-]+/g, "[redacted]").slice(0, 1000);
 }
 
-async function readEditStream(response, key, onPreview) {
+function eventLabel(value) {
+  return typeof value === "string" && /^[a-zA-Z0-9_.-]{1,80}$/.test(value) ? value : null;
+}
+
+async function readEditStream(response, key, onPreview, requestSettings) {
   const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
   const requestId = redact(response.headers.get("x-request-id"), key);
+  const startedAt = Date.now();
+  const frames = [];
+  const maxFrameSize = 6 * 1024 * 1024;
+  let frameCount = 0;
   let buffer = "";
+  let eventName = "";
+  let dataLines = [];
+  let dataLength = 0;
+  let completed = false;
+
   try {
     while (reader) {
       const {value, done} = await reader.read();
-      if (done) break;
-      buffer += value;
-      let boundary;
-      while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
-        const block = buffer.slice(0, boundary.index);
-        buffer = buffer.slice(boundary.index + boundary[0].length);
-        const data = block.split(/\r?\n/)
-          .filter(line => line.startsWith("data:"))
-          .map(line => line.slice(5).trimStart()).join("\n");
-        if (!data || data === "[DONE]") continue;
-        const event = JSON.parse(data);
-        if (event.type === "image_edit.completed") return {data: [event]};
-        if (event.type === "image_edit.partial_image") onPreview(event);
-        if (event.type === "error" || event.error) {
-          const error = event.error ?? event;
-          throw new OpenAIImageError({
-            code: redact(error.code, key),
-            message: redact(error.message, key),
-            requestId,
-          });
+      if (done && !buffer.endsWith("\r")) break;
+      // A CR at the end of a chunk may be the first half of a CRLF.
+      buffer += done ? "\n" : value;
+      const endings = /\r\n|\n|\r(?!$)/g;
+      let offset = 0;
+      for (const match of buffer.matchAll(endings)) {
+        const line = buffer.slice(offset, match.index);
+        offset = match.index + match[0].length;
+        if (line.startsWith("event:")) {
+          eventName = line.slice(6).replace(/^ /, "");
+        } else if (line.startsWith("data:") || line === "data") {
+          const data = line.slice(5).replace(/^ /, "");
+          dataLength += data.length + 1;
+          if (dataLength > maxFrameSize) throw new OpenAIImageError({code: "image_event_too_large", requestId});
+          dataLines.push(data);
+        } else if (line === "") {
+          if (!dataLines.length && !eventName) continue;
+          const name = eventName;
+          const data = dataLines.join("\n");
+          eventName = "";
+          dataLines = [];
+          dataLength = 0;
+          let payload;
+          let invalidJson = false;
+          if (data && data !== "[DONE]") {
+            try {
+              payload = JSON.parse(data);
+            } catch {
+              invalidJson = true;
+            }
+          }
+          frameCount++;
+          if (frames.length < 24) {
+            frames.push({name: eventLabel(name), type: eventLabel(payload?.type), dataLength: data.length,
+              invalidJson, elapsedMs: Date.now() - startedAt});
+          }
+          if (!payload || typeof payload !== "object") continue;
+
+          // The event name is part of SSE framing. Some producers omit its JSON duplicate.
+          const type = payload.type || name;
+          if (type === "image_edit.completed") {
+            completed = true;
+            return {data: [payload]};
+          }
+          if (type === "image_edit.partial_image") onPreview(payload);
+          if (type === "error" || payload.error) {
+            const error = payload.error ?? payload;
+            throw new OpenAIImageError({
+              code: redact(error.code, key),
+              message: redact(error.message, key),
+              requestId,
+            });
+          }
         }
       }
-      if (buffer.length > 6 * 1024 * 1024) break;
+      buffer = buffer.slice(offset);
+      if (buffer.length > maxFrameSize) throw new OpenAIImageError({code: "image_event_too_large", requestId});
     }
     throw new OpenAIImageError({code: "incomplete_image_stream", requestId});
   } finally {
+    console.info("OpenAI image edit stream trace", JSON.stringify({
+      ...requestSettings, requestId, status: response.status, frameCount, frames, completed,
+    }));
     if (reader) void reader.cancel().catch(() => {});
   }
 }
 
-export async function editPhoto(key, bytes, {model, prompt}, onPreview) {
+export async function editPhoto(key, bytes, {model, prompt, quality = "low"}, onPreview) {
   if (!key) {
     throw new OpenAIImageError({code: "missing_api_key", message: "OPENAI_API_KEY is missing."});
   }
@@ -77,7 +130,7 @@ export async function editPhoto(key, bytes, {model, prompt}, onPreview) {
   form.set("image", new Blob([bytes], {type: "image/jpeg"}), "photo.jpg");
   form.set("prompt", prompt);
   form.set("size", "1536x1024");
-  form.set("quality", "low");
+  form.set("quality", quality);
   form.set("output_format", "jpeg");
   form.set("output_compression", "85");
 
@@ -85,7 +138,7 @@ export async function editPhoto(key, bytes, {model, prompt}, onPreview) {
     form.set("stream", "true");
     form.set("partial_images", "3");
   }
-  const signal = AbortSignal.timeout(95_000);
+  const signal = AbortSignal.timeout(imageTimeoutMs[quality]);
   try {
     const response = await fetch(editUrl, {
       method: "POST",
@@ -95,10 +148,16 @@ export async function editPhoto(key, bytes, {model, prompt}, onPreview) {
       signal,
     });
     if (response.ok && onPreview && response.headers.get("Content-Type")?.includes("text/event-stream")) {
-      return await readEditStream(response, key, onPreview);
+      return await readEditStream(response, key, onPreview, {
+        model: form.get("model"), stream: form.get("stream"), partialImages: form.get("partial_images"),
+        quality: form.get("quality"), size: form.get("size"), format: form.get("output_format"),
+      });
     }
     const body = await response.json().catch(() => null);
-    if (response.ok && body) return body;
+    if (response.ok && body) {
+      if (onPreview) console.info("OpenAI returned an image without an event stream", model, redact(response.headers.get("x-request-id"), key));
+      return body;
+    }
     throw new OpenAIImageError({
       status: response.status,
       type: redact(body?.error?.type, key),
