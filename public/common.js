@@ -2,7 +2,7 @@ import {supabaseUrl, supabasePublishableKey, useLocalPrototype} from './config.j
 
 export const element = id => document.getElementById(id);
 
-export const effects = {1:'效果 A', 2:'效果 B', 3:'效果 C', 4:'直接列印'};
+export const effects = {1:'效果 A', 2:'效果 B', 3:'效果 C', 24:'直接列印'};
 
 const localPrototype = useLocalPrototype;
 let role;

@@ -31,9 +31,7 @@
     <figure class="card original-card"><img id="original" alt="你上載的原始相片"><figcaption>原始相片 <strong id="original-code"></strong></figcaption></figure>
     <div class="style-controls">
       <fieldset><legend>選擇一個效果</legend>
-        <label class="effect"><input type="radio" name="effect" value="1" checked><span class="effect-letter" aria-hidden="true">A</span><strong>效果 A</strong></label>
-        <label class="effect"><input type="radio" name="effect" value="2"><span class="effect-letter" aria-hidden="true">B</span><strong>效果 B</strong></label>
-        <label class="effect"><input type="radio" name="effect" value="3"><span class="effect-letter" aria-hidden="true">C</span><strong>效果 C</strong></label>
+        <div id="effect-options"></div>
       </fieldset>
       <button class="primary wide" id="generate">生成</button>
       <p id="style-message" class="message" role="status"></p>

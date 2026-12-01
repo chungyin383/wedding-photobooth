@@ -45,7 +45,7 @@ canvas:active{cursor:grabbing}
 .lookup-card{display:grid;gap:12px;padding:24px}
 .password-field{width:100%;font-size:18px}
 .lookup-card label,legend{font-weight:700}
-.code-field,.password-field,input[id=search],select{min-width:0;min-height:46px;border:1px solid var(--line);border-radius:9px;background:#fffdfa;color:var(--ink);font:inherit;padding:9px 12px}
+.code-field,.password-field,input[id=search],#settings-name,select{min-width:0;min-height:46px;border:1px solid var(--line);border-radius:9px;background:#fffdfa;color:var(--ink);font:inherit;padding:9px 12px}
 .code-field{text-align:center;font-size:36px;letter-spacing:.2em;font-weight:650;min-height:69px}
 .code-field::placeholder{color:#a18e87}
 .style-layout,.preview-layout{display:grid;grid-template-columns:1.15fr 1fr;gap:24px;align-items:start;margin-top:25px}
@@ -191,7 +191,7 @@ dialog::backdrop{background:#221a24a0}
 @media(max-width:800px){.admin-workspace{grid-template-columns:minmax(0,1fr);gap:12px}}
 
 #effect-settings-form label{display:block;margin:12px 0 4px}
-#effect-settings-form select,#settings-prompt{width:100%}
+#effect-settings-form select,#settings-name,#settings-prompt{width:100%}
 #settings-prompt{display:block;resize:vertical;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:10px}
 
 #live-preview{display:block;width:100%;height:auto;background:var(--paper)}
@@ -203,3 +203,7 @@ dialog::backdrop{background:#221a24a0}
 #usage div{display:flex;justify-content:space-between;gap:12px;margin-block:6px}
 #usage dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
 #export-progress{display:block;width:100%;margin-top:12px}
+
+.settings-picker{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center}
+.settings-actions{flex-wrap:wrap;margin-top:12px}
+.booth .effect strong,.order-effect{overflow-wrap:anywhere}

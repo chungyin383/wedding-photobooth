@@ -7,8 +7,8 @@ export function savedCodes(epoch) {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
     if (saved?.epoch === epoch && Array.isArray(saved.codes)) {
-      const valid = saved.codes.filter(code => typeof code === 'string' && /^D?\d{3}$/.test(code));
-      return [...new Set([...valid, ...current])];
+      const valid = saved.codes.filter(code => typeof code === 'string' && /^[DX]?\d{3}$/.test(code));
+      return [...new Set([...valid, ...current].map(code => code.replace(/^D/, 'X')))];
     }
   } catch {
     // Upload and its on-screen receipt still work when browser storage is unavailable.

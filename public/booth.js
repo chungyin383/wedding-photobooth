@@ -1,5 +1,6 @@
-import {element, loadImage, request, requireRole, toJpeg} from './common.js';
-import {formatPrintCode} from './print-code.js';
+import {useLocalPrototype} from './config.js';
+import {element, effects, loadImage, request, requireRole, toJpeg} from './common.js';
+import {effectLetters, formatPrintCode} from './print-code.js';
 import {drawPrintPanel, panelHeight, printHeight, printWidth} from './print-layout.js';
 
 await requireRole('booth');
@@ -49,9 +50,36 @@ function reset() {
   composite.removeAttribute('src');
   input.value = '';
   element('lookup-message').textContent = '';
-  document.querySelector('[name=effect][value="1"]').checked = true;
   show('lookup');
   input.focus();
+}
+
+async function loadEffects() {
+  const options = element('effect-options');
+  const selected = options.querySelector(':checked')?.value;
+  const available = useLocalPrototype
+    ? [1, 2, 3].map(effect => ({effect, name:effects[effect]}))
+    : await (await request('/api/booth/effects/' + code)).json();
+  const keepSelection = available.some(item => String(item.effect) === selected);
+  options.replaceChildren(...available.map(({effect, name}, index) => {
+    const label = document.createElement('label');
+    label.className = 'effect';
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'effect';
+    radio.value = effect;
+    radio.checked = keepSelection ? radio.value === selected : index === 0;
+    const letter = document.createElement('span');
+    letter.className = 'effect-letter';
+    letter.setAttribute('aria-hidden', 'true');
+    letter.textContent = effectLetters[effect];
+    const title = document.createElement('strong');
+    title.textContent = name;
+    label.append(radio, letter, title);
+    return label;
+  }));
+  generate.disabled = available.length === 0;
+  styleMessage.textContent = available.length ? '' : '暫時沒有可選的效果，請聯絡工作人員。';
 }
 
 input.addEventListener('input', () => {input.value = input.value.replace(/\D/g, '');});
@@ -69,6 +97,8 @@ element('lookup-form').addEventListener('submit', async event => {
     await original.decode().catch(() => {
       throw new Error('無法載入相片，請重試。');
     });
+    element('effect-options').replaceChildren();
+    await loadEffects();
     element('original-code').textContent = code;
     show('styles');
   } catch (error) {
@@ -83,7 +113,7 @@ element('lookup-form').addEventListener('submit', async event => {
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function watchLivePreview(response, attempt, wanted) {
+async function watchLivePreview(response, attempt, name) {
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = '';
   let pending;
@@ -107,7 +137,7 @@ async function watchLivePreview(response, attempt, wanted) {
           liveContext.fillStyle = '#f8f4ed';
           liveContext.fillRect(0, 0, printWidth, printHeight);
           drawPrintPanel(liveContext, original, 0);
-          liveStatus.textContent = '正在生成效果 ' + wanted[0] + '…';
+          liveStatus.textContent = '正在生成「' + name + '」' + '…';
           show('generating');
         } else if (event.type === 'preview' && pending) {
           const image = await loadImage('data:image/jpeg;base64,' + event.image).catch(() => null);
@@ -131,8 +161,10 @@ generate.addEventListener('click', async () => {
   const attempt = ++previewRequest;
   const controller = new AbortController();
   generationRequest = controller;
-  const selected = document.querySelector('[name=effect]:checked').value;
-  const wanted = formatPrintCode(code, selected);
+  const selected = document.querySelector('[name=effect]:checked');
+  if (!selected) return;
+  const name = selected.parentElement.querySelector('strong').textContent;
+  const wanted = formatPrintCode(code, selected.value);
   const path = '/api/generations/' + wanted;
   generate.disabled = true;
   generate.textContent = '生成中…';
@@ -143,13 +175,13 @@ generate.addEventListener('click', async () => {
     });
     if (attempt !== previewRequest) return;
     const streaming = start.headers.get('Content-Type')?.includes('application/x-ndjson');
-    let result = streaming ? await watchLivePreview(start, attempt, wanted) : await start.json();
+    let result = streaming ? await watchLivePreview(start, attempt, name) : await start.json();
     if (attempt !== previewRequest) return;
     if (!result) result = await (await request(path)).json();
     while (attempt === previewRequest && result.status === 'pending') {
       styleMessage.textContent = result.indeterminate
-        ? '正在生成效果 ' + wanted[0] + '…'
-        : '正在生成效果 ' + wanted[0] + '，約需 ' + Math.ceil(result.remainingMs / 1000) + ' 秒。';
+        ? '正在生成「' + name + '」' + '…'
+        : '正在生成「' + name + '」' + '，約需 ' + Math.ceil(result.remainingMs / 1000) + ' 秒。';
       await delay(Math.min(1000, Math.max(50, result.remainingMs)));
       if (attempt !== previewRequest) return;
       result = await (await request(path)).json();
@@ -187,6 +219,16 @@ generate.addEventListener('click', async () => {
     stopWaiting();
     show('styles');
     generate.textContent = '重試預覽';
+    if (error.reason === 'effect_unavailable') {
+      generate.disabled = true;
+      try {
+        await loadEffects();
+        if (!generate.disabled) styleMessage.textContent = error.message;
+      } catch (failure) {
+        styleMessage.textContent = failure.message;
+      }
+      return;
+    }
     styleMessage.textContent = error.status ? error.message : '未能準備預覽，請重試。';
   }
 });
@@ -211,7 +253,7 @@ confirm.addEventListener('click', async () => {
   }
 });
 
-document.querySelectorAll('[name=effect]').forEach(option => option.addEventListener('change', stopWaiting));
+element('effect-options').addEventListener('change', stopWaiting);
 change.addEventListener('click', () => show('styles'));
 element('leave-generation').addEventListener('click', () => {
   stopWaiting();

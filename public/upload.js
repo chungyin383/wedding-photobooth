@@ -174,7 +174,7 @@ submit.addEventListener('click', async () => {
     const code = result.code;
     saveCode(result.epoch ?? state.epoch, code);
     showSavedCodes();
-    element('receipt-instructions').textContent = code.startsWith('D') ? directInstructions : aiInstructions;
+    element('receipt-instructions').textContent = /^[DX]/.test(code) ? directInstructions : aiInstructions;
     element('upload-code').value = code;
     element('choose').hidden = true;
     element('receipt').hidden = false;
