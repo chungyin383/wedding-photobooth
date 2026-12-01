@@ -55,17 +55,18 @@ test('guest receipts survive reopening and are hidden after a reset', async () =
   try {
     const original = await import('../public/guest-receipts.js?first');
     original.saveCode('epoch-1', '001');
-    original.saveCode('epoch-1', 'D001');
-    original.saveCode('epoch-1', 'D001');
+    // A browser that previously received a D-prefixed direct receipt.
+    values.set('photobooth_guest_receipts_v1', JSON.stringify({epoch:'epoch-1', codes:['D001', '001']}));
+    original.saveCode('epoch-1', 'X001');
     const reopened = await import('../public/guest-receipts.js?second');
-    assert.deepEqual(reopened.savedCodes('epoch-1'), ['D001', '001']);
+    assert.deepEqual(reopened.savedCodes('epoch-1'), ['X001', '001']);
     assert.deepEqual(reopened.savedCodes('epoch-2'), []);
     reopened.saveCode('epoch-2', '001');
     assert.deepEqual(reopened.savedCodes('epoch-2'), ['001']);
     assert.deepEqual(reopened.savedCodes('epoch-1'), []);
     globalThis.localStorage = {getItem() {throw new Error('blocked');}, setItem() {throw new Error('blocked');}};
-    reopened.saveCode('epoch-2', 'D002');
-    assert.deepEqual(reopened.savedCodes('epoch-2'), ['D002']);
+    reopened.saveCode('epoch-2', 'X002');
+    assert.deepEqual(reopened.savedCodes('epoch-2'), ['X002']);
     assert.deepEqual(reopened.savedCodes('epoch-3'), []);
   } finally {
     globalThis.localStorage = previousStorage;
@@ -78,7 +79,7 @@ test('bulk ZIP streams both normal and direct photos and names every failed file
   const files = [
     {kind:'originals', code:'001', size:3},
     {kind:'generated', code:'B001', size:null},
-    {kind:'prints', code:'D001', size:3},
+    {kind:'prints', code:'X001', size:3},
   ];
   const written = [];
   const status = [];
@@ -95,8 +96,8 @@ test('bulk ZIP streams both normal and direct photos and names every failed file
   const reader = new ZipReader(new BlobReader(new Blob(written)));
   try {
     const entries = await reader.getEntries();
-    assert.deepEqual(entries.map(entry => entry.filename), ['originals/001.jpg', 'prints/D001.jpg', 'failed-downloads.txt']);
-    assert.equal(await entries[1].getData(new TextWriter()), 'D001');
+    assert.deepEqual(entries.map(entry => entry.filename), ['originals/001.jpg', 'prints/X001.jpg', 'failed-downloads.txt']);
+    assert.equal(await entries[1].getData(new TextWriter()), 'X001');
     assert.match(await entries[2].getData(new TextWriter()), /generated\/B001\.jpg.*missing file/);
   } finally {
     await reader.close();
