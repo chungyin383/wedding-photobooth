@@ -10,6 +10,11 @@ import {
   verifyRoleToken,
 } from "../functions/api/handler.js";
 
+const epoch = "11111111-1111-4111-8111-111111111111";
+const fixtureCrop = (height = 874) => Uint8Array.of(
+  255, 216, 255, 192, 0, 11, 8, height >> 8, height & 255, 4, 157, 1, 1, 17, 0, 255, 217,
+);
+
 const env = {
   PASSWORD: "event-password",
   SESSION_SECRET: "test-session-secret",
@@ -105,7 +110,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
   const files = new Map();
   const openAIKey = "sk-fake-secret";
   const savedSettings = new Map();
-  const customSetting = {effect: 3, model: "gpt-image-2.6-flare", prompt: "Restyle as soft monochrome film."};
+  const customSetting = {effect: 3, model: "gpt-image-2.6-flare", prompt: "Restyle as soft monochrome film.", quality: "high"};
   const openAICalls = [];
   let streamPreviews = false;
   const background = [];
@@ -124,7 +129,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
       assert.equal(options.headers.Authorization, `Bearer ${openAIKey}`);
       assert.equal(options.body.get("model"), customSetting.model);
       assert.equal(options.body.get("prompt"), customSetting.prompt);
-      assert.equal(options.body.get("quality"), "low");
+      assert.equal(options.body.get("quality"), customSetting.quality);
       assert.equal(options.body.get("output_format"), "jpeg");
       assert.equal(options.body.get("image").type, "image/jpeg");
       assert.equal(options.body.get("stream"), streamPreviews ? "true" : null);
@@ -190,10 +195,10 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
         if (args.p_complete) completedResets.add(args.p_id);
         return response(true);
       }
-      if (name === "photobooth_create_upload") {
+      if (name === "photobooth_submit_upload") {
         const code = String(nextCode++).padStart(3, "0");
         uploads.push({code, storage_path: args.p_storage_path, uploaded_at: new Date().toISOString(), deleted_at: null});
-        return response({code});
+        return response({status: "created", code, epoch});
       }
       if (name === "photobooth_claim_generation") {
         const upload = uploads.find((item) => item.code === args.p_code && !item.deleted_at);
@@ -317,11 +322,11 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
       },
     ), useOpenAI ? {...env, OPENAI_API_KEY: openAIKey, OPENAI_IMAGE_PROVIDER: "openai", OPENAI_STREAM_PREVIEWS: String(streamPreviews)} : env,
     (work) => background.push(work));
-    const original = Uint8Array.of(255, 216, 1, 2, 255, 217);
-    const snapshot = Uint8Array.of(255, 216, 7, 8, 255, 217);
+    const original = fixtureCrop();
+    const snapshot = Uint8Array.of(255, 216, 255, 8, 255, 217);
     const uploaded = await send("/api/uploads", null, {method: "POST", headers: {"Content-Type": "image/jpeg"}, body: original});
     assert.equal(uploaded.status, 201);
-    assert.deepEqual(await uploaded.json(), {code: "001"});
+    assert.deepEqual(await uploaded.json(), {code: "001", epoch});
 
     assert.equal((await send("/api/uploads/001", null)).status, 401);
     const originalResponse = await send("/api/uploads/001", "booth");
@@ -398,6 +403,9 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     assert.equal(settings.effects[2].model, "gpt-image-2.5-flare");
     assert.ok(settings.effects[2].prompt.includes("black-and-white"));
     assert.ok(settings.models.includes(customSetting.model));
+    assert.deepEqual(settings.qualities, ["low", "medium", "high"]);
+    assert.ok(settings.effects.every(effect => effect.quality === "low"));
+    assert.equal((await saveSettings("admin", {...customSetting, quality: "max"})).status, 400);
     assert.equal((await saveSettings("admin", {...customSetting, model: "invalid"})).status, 400);
     assert.equal((await saveSettings("admin", {...customSetting, prompt: "  "})).status, 400);
     const saved = await saveSettings("admin", {...customSetting, prompt: " " + customSetting.prompt + " "});
@@ -456,8 +464,9 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     const encoded = Buffer.from(snapshot).toString("base64");
     const write = chunk => writer.write(new TextEncoder().encode(chunk));
     for (let index = 0; index < 3; index++) {
-      const partial = {type: "image_edit.partial_image", partial_image_index: index, b64_json: encoded, output_format: "jpeg"};
-      await write("event: image_edit.partial_image\r\n");
+      const partial = {partial_image_index: index, b64_json: encoded};
+      await write("event: image_edit.partial_image\r");
+      await write("\n");
       await write("data: " + JSON.stringify(partial) + "\r\n\r\n");
       assert.deepEqual(await readEvent(), {type: "preview", index, image: encoded});
     }
@@ -509,7 +518,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     assert.deepEqual(savedSettings.get(3), customSetting);
     assert.deepEqual(await (await send("/api/prints", "admin")).json(), []);
     const nextUpload = await send("/api/uploads", null, {method:"POST", headers:{"Content-Type":"image/jpeg"}, body:original});
-    assert.deepEqual(await nextUpload.json(), {code:"001"});
+    assert.deepEqual(await nextUpload.json(), {code:"001", epoch});
     assert.equal((await reset("admin")).status, 204);
     assert.equal(files.size, 1);
   } finally {
@@ -558,9 +567,9 @@ test("cleanup honors definitive outcomes and preserves objects on uncertain RPC 
       calls.push(name);
       if (name === "photobooth_begin_write") return jsonResponse(true);
       if (name === "photobooth_end_write") return jsonResponse(null);
-      if (name === "photobooth_create_upload") {
+      if (name === "photobooth_submit_upload") {
         candidate = args.p_storage_path;
-        if (mode === "upload-limit" || mode === "delete-error") return jsonResponse(null);
+        if (mode === "upload-limit" || mode === "delete-error") return jsonResponse({status: "exhausted"});
         if (mode === "upload-bad-request") return jsonResponse({message: "database error"}, 400);
         if (mode === "upload-committed-response-lost") throw new Error("response lost after commit");
       }
@@ -592,7 +601,7 @@ test("cleanup honors definitive outcomes and preserves objects on uncertain RPC 
   try {
     const booth = (await createRoleToken(env, "booth")).token;
     const admin = (await createRoleToken(env, "admin")).token;
-    const jpeg = Uint8Array.of(255, 216, 1, 2, 255, 217);
+    const jpeg = fixtureCrop();
     const send = (path, role, options = {}) => handleRequest(new Request(
       `https://project.supabase.co/functions/v1/api${path}`,
       { ...options, headers: {apikey: env.SUPABASE_ANON_KEY, ...(role ? {Authorization: `Bearer ${role}`} : {}), ...options.headers} },
