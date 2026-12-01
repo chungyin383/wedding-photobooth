@@ -43,23 +43,21 @@ function centerCrop() {
 
 function refreshState() {
   if (stateRequest) return stateRequest;
-  saved.hidden = file.disabled = true;
-  const receipt = element('receipt');
-  const checkingReceipt = !receipt.hidden;
-  if (checkingReceipt) {
-    receipt.hidden = true;
-    element('choose').hidden = false;
-  }
+  file.disabled = true;
   if (image) submit.disabled = true;
+  const retrying = !retryState.hidden;
   retryState.hidden = true;
   stateRequest = (async () => {
     try {
       const next = useLocalPrototype ? {mode:'ai', epoch:'prototype', revision:0}
         : await (await request('/api/upload-state', {cache:'no-store'})).json();
       const expired = state && next.epoch !== state.epoch;
-      if (expired) {
+      if (retrying) message.textContent = '';
+      if (expired || next.resetting) {
         element('receipt').hidden = true;
         element('choose').hidden = false;
+      }
+      if (expired) {
         message.textContent = '相片亭已重設，之前的相片編號已失效。';
       }
       if (state?.epoch !== next.epoch) submissionId = null;
@@ -74,10 +72,6 @@ function refreshState() {
         ? '裁剪相片至明信片尺寸，提交後會直接加入列印隊列。'
         : '選擇並裁剪相片，上載後即可取得相片編號。';
       if (state.resetting) throw new Error('相片亭正重設資料，請稍後再試。');
-      if (checkingReceipt && !expired) {
-        receipt.hidden = false;
-        element('choose').hidden = true;
-      }
       file.disabled = false;
       if (image) updateQuality();
       return true;
@@ -199,7 +193,7 @@ submit.addEventListener('click', async () => {
 element('again').addEventListener('click', () => {
   image = null;
   submissionId = null;
-  message.textContent = '';
+  if (retryState.hidden && !stateRequest) message.textContent = '';
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   editor.hidden = element('receipt').hidden = true;
   picker.hidden = element('choose').hidden = false;
