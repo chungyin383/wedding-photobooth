@@ -4,11 +4,11 @@
 
 | Page | Access | Workflow |
 |---|---|---|
-| `/upload` | Printed wedding QR code | Choose a photo, crop and zoom it, submit it and receive a three-digit number such as `003`, or a print code such as `D003` in direct mode. |
+| `/upload` | Printed wedding QR code | Choose a photo, crop and zoom it, submit it and receive a three-digit number such as `003`, or a print code such as `X003` in direct mode. |
 | `/booth` | Shared booth password, entered once on each iPad | Enter `003`, see the original, choose Effect A, B or C, generate a preview, and confirm a print. The success screen returns to lookup after 150 seconds or when the guest taps 完成. |
 | `/admin` | Shared booth and staff password | Pending prints first. Search by photo or print code, sort by upload time or code, download JPEG, print manually and mark as printed. Staff may return a job to pending. |
 
-Use written Traditional Chinese and preserve the prototype's iPad portrait and landscape layouts. The copy for effects is `效果 A`, `效果 B` and `效果 C`. Guests at the iPads may look up any valid photo number. Guest uploads require no account or claim code.
+Use written Traditional Chinese and preserve the prototype's iPad portrait and landscape layouts. The initial effects are named `效果 A`, `效果 B` and `效果 C`. Admin can rename those effects, add others, and disable or restore them. Effect letters remain stable. Disabled effects remain available for photos where the result already exists. Guests at the iPads may look up any valid photo number. Guest uploads require no account or claim code.
 
 ## Image pipeline
 
