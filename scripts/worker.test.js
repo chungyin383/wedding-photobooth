@@ -64,7 +64,9 @@ async function loginCookie(send, role, password) {
 test('shared password with independent role sessions and server-side permissions', async () => {
   const env = testEnv();
   const send = client(env);
-  assert.match(await (await send('/upload')).text(), /src="\/upload.js"/);
+  assert.match(await (await send('/upload')).text(), /src="\/upload\.js\?v=\d+"/);
+  assert.equal((await send('/upload.js?v=2')).status, 200);
+  assert.equal((await send('/style.css?v=2')).status, 200);
   for (const role of ['booth', 'admin']) {
     const page = await send('/' + role);
     assert.equal(page.status, 200);
