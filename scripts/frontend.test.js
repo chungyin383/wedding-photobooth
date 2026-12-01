@@ -19,11 +19,12 @@ test('Pages build uses relative assets and contains no server bundle', async () 
 test('Supabase requests use separate role tokens and preserve response bytes', async () => {
   const source = await readFile('public/common.js', 'utf8');
   const config = "const supabaseUrl = 'https://project.supabase.co'; const supabasePublishableKey = 'public-key'; const useLocalPrototype = false;";
-  const moduleSource = source.replace("import {supabaseUrl, supabasePublishableKey, useLocalPrototype} from './config.js';", config);
+  const moduleSource = source.replace("import {supabaseUrl, supabasePublishableKey, useLocalPrototype} from './config.js';", config)
+    .replace("'./wedding.js'", JSON.stringify(new URL('../public/wedding.js', import.meta.url).href));
   const session = role => Buffer.from(JSON.stringify({role, exp: Math.floor(Date.now() / 1000) + 60})).toString('base64url') + '.signature';
   const storage = new Map([['photobooth_booth', session('booth')], ['photobooth_admin', session('admin')]]);
   const main = {hidden: true};
-  globalThis.document = {querySelector: () => main};
+  globalThis.document = {querySelector: selector => selector === 'main' ? main : null};
   globalThis.localStorage = {getItem: key => storage.get(key), removeItem: key => storage.delete(key)};
   const calls = [];
   globalThis.fetch = async (url, options) => {
@@ -41,4 +42,61 @@ test('Supabase requests use separate role tokens and preserve response bytes', a
   await common.requireRole('admin');
   await common.request('/api/prints');
   assert.equal(calls[1].options.headers.get('Authorization'), 'Bearer ' + storage.get('photobooth_admin'));
+});
+
+test('guest receipts survive reopening and are hidden after a reset', async () => {
+  const values = new Map();
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: key => values.get(key), setItem: (key, value) => values.set(key, value),
+  };
+  try {
+    const original = await import('../public/guest-receipts.js?first');
+    original.saveCode('epoch-1', '001');
+    original.saveCode('epoch-1', 'D001');
+    original.saveCode('epoch-1', 'D001');
+    const reopened = await import('../public/guest-receipts.js?second');
+    assert.deepEqual(reopened.savedCodes('epoch-1'), ['D001', '001']);
+    assert.deepEqual(reopened.savedCodes('epoch-2'), []);
+    reopened.saveCode('epoch-2', '001');
+    assert.deepEqual(reopened.savedCodes('epoch-2'), ['001']);
+    assert.deepEqual(reopened.savedCodes('epoch-1'), []);
+    globalThis.localStorage = {getItem() {throw new Error('blocked');}, setItem() {throw new Error('blocked');}};
+    reopened.saveCode('epoch-2', 'D002');
+    assert.deepEqual(reopened.savedCodes('epoch-2'), ['D002']);
+    assert.deepEqual(reopened.savedCodes('epoch-3'), []);
+  } finally {
+    globalThis.localStorage = previousStorage;
+  }
+});
+
+test('bulk ZIP streams both normal and direct photos and names every failed file', async () => {
+  const {BlobReader, TextWriter, ZipReader, ZipWriter} = await import('@zip.js/zip.js');
+  const {writePhotoZip, exportBytes} = await import('../public/bulk-export.js');
+  const files = [
+    {kind:'originals', code:'001', size:3},
+    {kind:'generated', code:'B001', size:null},
+    {kind:'prints', code:'D001', size:3},
+  ];
+  const written = [];
+  const status = [];
+  const sink = new WritableStream({write(chunk) {written.push(chunk);}});
+  const download = async file => {
+    if (file.kind === 'generated') throw new Error('missing file');
+    return new Blob([file.code], {type:'image/jpeg'});
+  };
+  const {failed} = await writePhotoZip(files, new ZipWriter(sink), download,
+    (done, failures) => status.push([done, failures]));
+  assert.deepEqual(status, [[1, 0], [2, 1], [3, 1]]);
+  assert.deepEqual(failed, ['generated/B001.jpg — missing file']);
+  assert.ok(exportBytes(files) > 4 * 1024 * 1024);
+  const reader = new ZipReader(new BlobReader(new Blob(written)));
+  try {
+    const entries = await reader.getEntries();
+    assert.deepEqual(entries.map(entry => entry.filename), ['originals/001.jpg', 'prints/D001.jpg', 'failed-downloads.txt']);
+    assert.equal(await entries[1].getData(new TextWriter()), 'D001');
+    assert.match(await entries[2].getData(new TextWriter()), /generated\/B001\.jpg.*missing file/);
+  } finally {
+    await reader.close();
+  }
 });

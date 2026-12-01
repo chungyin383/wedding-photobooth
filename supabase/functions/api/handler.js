@@ -1,10 +1,11 @@
-import { defaultEffectSettings, editPhoto, imageModels, OpenAIImageError } from "./openai-image.js";
+import { defaultEffectSettings, editPhoto, imageModels, imageQualities, OpenAIImageError } from "./openai-image.js";
 
 const bucket = "photobooth-private";
 const maxBytes = 4 * 1024 * 1024;
 const sessionSeconds = 18 * 60 * 60;
 const encoder = new TextEncoder();
-const generationStaleMs = 120_000;
+const generationStaleMs = 150_000;
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const effectLetters = {1: "A", 2: "B", 3: "C"};
 
 class ApiError extends Error {
@@ -112,7 +113,7 @@ function corsHeaders(request, env) {
   const origin = request.headers.get("Origin");
   const headers = {
     "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "apikey, authorization, content-type, x-generation-id",
+    "Access-Control-Allow-Headers": "apikey, authorization, content-type, x-generation-id, x-upload-session, x-submission-id",
     "Access-Control-Max-Age": "600",
     "Vary": "Origin",
   };
@@ -364,7 +365,7 @@ function generationResponse(generation, code) {
 }
 
 async function effectSettings(env, effect) {
-  const table = "photobooth_effect_settings?select=effect,model,prompt";
+  const table = "photobooth_effect_settings?select=effect,model,prompt,quality";
   const rows = await rest(env, effect ? `${table}&effect=eq.${effect}` : table);
   return (effect ? [effect] : [1, 2, 3]).map(number =>
     rows.find(row => row.effect === number) ?? defaultEffectSettings(number)
@@ -374,23 +375,27 @@ async function effectSettings(env, effect) {
 async function manageEffectSettings(request, env, effect) {
   if (!await requireRole(request, env, "admin")) return loginRequired();
   if (request.method === "GET" && !effect) {
-    return json({models: imageModels, effects: await effectSettings(env)});
+    return json({models: imageModels, qualities: imageQualities, effects: await effectSettings(env)});
   }
   if (request.method !== "PUT" || !effect) return error("無法處理此請求。", 405);
 
   const bytes = await readLimited(request, 32_768);
   const settings = bytes && await new Response(bytes).json().catch(() => null);
   const model = settings?.model;
+  // Preserve quality when an older admin page submits only a model and prompt.
+  const quality = settings?.quality === undefined && imageModels.includes(model)
+    ? (await effectSettings(env, effect))[0].quality
+    : settings?.quality;
   const prompt = typeof settings?.prompt === "string" ? settings.prompt.trim() : "";
-  if (!imageModels.includes(model) || !prompt || prompt.length > 4000 || prompt.includes("\0")) {
-    return error("請選擇有效模型，並輸入 1 至 4,000 字的提示詞。", 400);
+  if (!imageModels.includes(model) || !imageQualities.includes(quality) || !prompt || prompt.length > 4000 || prompt.includes("\0")) {
+    return error("請選擇有效模型及畫質，並輸入 1 至 4,000 字的提示詞。", 400);
   }
   await rest(env, "photobooth_effect_settings?on_conflict=effect", {
     method: "POST",
     headers: {"Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal"},
-    body: JSON.stringify({effect, model, prompt}),
+    body: JSON.stringify({effect, model, prompt, quality}),
   });
-  return json({effect, model, prompt});
+  return json({effect, model, prompt, quality});
 }
 
 async function completeGeneration(env, claim, effect, useOpenAI, onPreview) {
@@ -453,20 +458,35 @@ function streamGeneration(env, claim, effect, code, defer) {
 
   send({type: "pending", code, id: claim.generation.id});
   let lastPreview = -1;
+  let forwarded = 0;
+  const partials = [];
+  const start = Date.now();
   const work = completeGeneration(env, claim, effect, true, event => {
     const index = event.partial_image_index;
-    if (!output || event.output_format !== "jpeg" || !Number.isInteger(index) ||
-        index <= lastPreview || index > 2 || typeof event.b64_json !== "string" ||
-        event.b64_json.length > Math.ceil(maxBytes / 3) * 4) return;
+    const image = event.b64_json;
+    // A JPEG starts with FF D8 FF ("/9j/" in base64), even if the event omits format metadata.
+    const jpeg = typeof image === "string" && image.startsWith("/9j/");
+    const deliver = Boolean(output) && jpeg && Number.isInteger(index) &&
+      index > lastPreview && index <= 2 && image.length <= Math.ceil(maxBytes / 3) * 4;
+    if (partials.length < 6) {
+      partials.push({index: Number.isInteger(index) ? index : null, jpeg,
+        bytesEncoded: typeof image === "string" ? image.length : 0, passedMs: Date.now() - start, forwarded: deliver});
+    }
+    if (!deliver) return;
     lastPreview = index;
-    send({type: "preview", index, image: event.b64_json});
+    send({type: "preview", index, image});
+    forwarded++;
   }).then(
     result => send({type: "ready", id: result.id}),
     failure => {
       console.error("Background generation ended without an image", claim.generation.id, failure.status ?? 500);
       send({type: "error", error: failure instanceof ApiError ? failure.message : "未能生成效果。請重試。"});
     },
-  ).finally(() => output?.close());
+  ).finally(() => {
+    console.info("Photo preview stream finished", code, claim.generation.id,
+      JSON.stringify({partials, forwarded, passedMs: Date.now() - start, viewerConnected: Boolean(output)}));
+    output?.close();
+  });
 
   defer(work);
   return new Response(body, {headers: {
@@ -531,30 +551,83 @@ async function generation(request, env, url, order, defer) {
   return generationResponse(current, code);
 }
 
-async function upload(request, env) {
-  if (request.headers.get("Content-Type") !== "image/jpeg") {
-    return error("相片格式無效或檔案太大。", 400);
+// Canvas outputs a JPEG with a start-of-frame segment before its scan data.
+export function jpegDimensions(bytes) {
+  for (let offset = 2; offset + 3 < bytes.length;) {
+    if (bytes[offset++] !== 255) return null;
+    while (bytes[offset] === 255) offset++;
+    const marker = bytes[offset++];
+    if (marker === 0xda || marker === 0xd9) return null;
+    const size = bytes[offset] * 256 + bytes[offset + 1];
+    if (size < 2 || offset + size > bytes.length) return null;
+    if ([0xc0, 0xc1, 0xc2].includes(marker) && size >= 8) {
+      return {width: bytes[offset + 5] * 256 + bytes[offset + 6],
+        height: bytes[offset + 3] * 256 + bytes[offset + 4]};
+    }
+    offset += size;
   }
+  return null;
+}
+
+async function upload(request, env) {
+  const ticket = request.headers.get("X-Upload-Session");
+  const id = request.headers.get("X-Submission-Id");
+  const [mode, epoch, revisionText] = ticket?.split(":") ?? ["ai", null, null];
+  const revision = Number(revisionText);
+  if ((ticket !== null || id !== null) && (!id || !uuid.test(id) || !epoch || !uuid.test(epoch) ||
+      !["ai", "direct"].includes(mode) || !/^\d{1,10}$/.test(revisionText) || revision > 2147483647 ||
+      ticket.split(":").length !== 3)) {
+    return error("上載設定無效，請重新整理頁面。", 400);
+  }
+  if (request.headers.get("Content-Type") !== "image/jpeg") return error("相片格式無效或檔案太大。", 400);
   const bytes = await readLimited(request, maxBytes);
-  if (!bytes || !isJpeg(bytes)) return error("相片格式無效或檔案太大。", 400);
+  const dimensions = bytes && isJpeg(bytes) && jpegDimensions(bytes);
+  if (!dimensions || dimensions.width !== 1181 || dimensions.height !== (mode === "direct" ? 1748 : 874)) {
+    return error("相片尺寸不符。請重新裁剪相片。", 400);
+  }
   const path = `${crypto.randomUUID()}.jpg`;
   await putPhoto(env, path, bytes);
   let result;
   try {
-    result = await rpc(env, "photobooth_create_upload", {p_storage_path: path});
+    result = await rpc(env, "photobooth_submit_upload", {
+      p_storage_path: path, p_id: id, p_mode: mode, p_epoch: epoch, p_revision: ticket ? revision : null,
+    });
   } catch (failure) {
     console.error("Upload outcome uncertain; retaining object", path);
     throw failure;
   }
-  if (result === null) {
-    await deletePhoto(env, path);
-    return error("相片編號已達上限，請聯絡工作人員。", 409);
+  if (["duplicate", "stale", "exhausted"].includes(result?.status)) await deletePhoto(env, path);
+  if (result?.status === "stale") {
+    return json({error: "上載設定已更新。請確認裁剪後再提交。", reason: "upload_session_changed"}, 409);
   }
-  if (!result?.code) {
-    console.error("Unexpected upload result; retaining object", path);
-    throw new ApiError("暫時未能完成，請再試一次。", 502);
+  if (result?.status === "exhausted") return error("相片編號已達上限，請聯絡工作人員。", 409);
+  if (!result?.code) throw new ApiError("暫時未能完成，請再試一次。", 502);
+  return json({code: result.code, epoch: result.epoch}, result.status === "created" ? 201 : 200);
+}
+
+async function manageMode(request, env) {
+  if (!await requireRole(request, env, "admin")) return loginRequired();
+  const bytes = await readLimited(request, 256);
+  const settings = bytes && await new Response(bytes).json().catch(() => null);
+  if (!["ai", "direct"].includes(settings?.mode) || !Number.isInteger(settings.revision) ||
+      settings.revision < 0 || settings.revision > 2147483647) {
+    return error("上載模式無效。", 400);
   }
-  return json({code: result.code}, 201);
+  const state = await rpc(env, "photobooth_set_upload_mode", {p_mode: settings.mode, p_revision: settings.revision});
+  return state ? json(state) : error("上載設定已更新或正在重設，請重新檢查目前模式。", 409);
+}
+
+const exportCollections = {
+  originals: ["photobooth_uploads", "storage_path", "&deleted_at=is.null"],
+  generated: ["photobooth_generations", "storage_path", "&status=eq.ready"],
+  prints: ["photobooth_prints", "snapshot_path", ""],
+};
+
+async function exportPhoto(env, kind, id) {
+  const [table, column, filter] = exportCollections[kind];
+  const rows = await rest(env, `${table}?select=${column}&id=eq.${id}${filter}&limit=1`);
+  if (!rows?.length) return error("找不到此相片。", 404);
+  return jpegResponse(await readPhoto(env, rows[0][column]));
 }
 
 async function uploadImage(request, env, code) {
@@ -607,8 +680,17 @@ async function printImage(request, env, url, code) {
 
 async function printQueue(request, env) {
   if (!await requireRole(request, env, "admin")) return loginRequired();
-  const rows = await rest(env, "photobooth_prints?select=id,code,effect,uploaded_at,printed&order=uploaded_at.desc,code.asc");
-  return json((rows || []).map((row) => ({
+  const rows = [];
+  let after = "";
+  while (true) {
+    const page = await rest(env, "photobooth_prints?select=id,code,effect,uploaded_at,printed&order=code.asc&limit=500" + after);
+    if (!page?.length) break;
+    rows.push(...page);
+    if (page.length < 500) break;
+    after = "&code=gt." + page.at(-1).code;
+  }
+  rows.sort((a, b) => Date.parse(b.uploaded_at) - Date.parse(a.uploaded_at) || a.code.localeCompare(b.code));
+  return json(rows.map((row) => ({
     id: row.id,
     code: row.code,
     effect: row.effect,
@@ -656,7 +738,7 @@ async function saveManualEffect(request, env, order) {
 
 async function photoManagement(request, env, url) {
   const path = normalizedPath(url.pathname);
-  const match = /^\/api\/media\/(originals|effects)(?:\/([A-C]?\d{3}))?$/.exec(path);
+  const match = /^\/api\/media\/(originals|effects)(?:\/([A-D]?\d{3}))?$/.exec(path);
   if (!match) return error("找不到此頁面。", 404);
   const [, collection, code] = match;
   if (!code && request.method === "GET") {
@@ -673,7 +755,7 @@ async function photoManagement(request, env, url) {
   }
   if (!code) return error("找不到此相片。", 404);
   const order = collection === "effects" ? generationCode(code) : null;
-  if ((collection === "effects" && !order) || (collection === "originals" && !parseCode(code))) {
+  if ((collection === "effects" && !order) || (collection === "originals" && !/^D?\d{3}$/.test(code))) {
     return error("找不到此相片。", 404);
   }
   if (request.method === "PUT" && order) return saveManualEffect(request, env, order);
@@ -703,6 +785,19 @@ async function api(request, env, url, path, waitUntil) {
   const method = request.method;
   if (path === "/api/login" && method === "POST") return login(request, env);
   if (path === "/api/admin/reset" && method === "POST") return resetPhotobooth(request, env);
+  if (path === "/api/upload-state" && method === "GET") return json(await rpc(env, "photobooth_upload_state", {}));
+  if (path === "/api/admin/upload-mode" && method === "PUT") return manageMode(request, env);
+  if (path === "/api/admin/usage" && method === "GET") {
+    if (!await requireRole(request, env, "admin")) return loginRequired();
+    return json(await rpc(env, "photobooth_usage", {}));
+  }
+  if (path.startsWith("/api/admin/export") && method === "GET") {
+    if (!await requireRole(request, env, "admin")) return loginRequired();
+    if (path === "/api/admin/export") return json(await rpc(env, "photobooth_export_manifest", {}));
+    const match = /^\/api\/admin\/export\/(originals|generated|prints)\/([^/]+)$/.exec(path);
+    if (match && uuid.test(match[2])) return exportPhoto(env, match[1], match[2]);
+    return error("找不到此相片。", 404);
+  }
   const settingsMatch = /^\/api\/admin\/effect-settings(?:\/([123]))?$/.exec(path);
   if (settingsMatch) return manageEffectSettings(request, env, Number(settingsMatch[1]) || null);
   if (path.startsWith("/api/media/")) {
@@ -723,9 +818,9 @@ async function api(request, env, url, path, waitUntil) {
   if (method === "GET" && path === "/api/prints") return printQueue(request, env);
   const printPath = path.startsWith("/api/prints/") ? path.slice("/api/prints/".length) : "";
   const order = generationCode(printPath);
-  if (order) {
-    const code = formatPrintCode(order.photoCode, order.effect);
-    if (method === "POST") {
+  if (order || /^D[0-9]{3}$/.test(printPath)) {
+    const code = order ? formatPrintCode(order.photoCode, order.effect) : printPath;
+    if (method === "POST" && order) {
       if (!await requireRole(request, env, "booth")) return loginRequired();
       return withPhotoWrite(env, () => confirmPrint(request, env, order));
     }

@@ -9,7 +9,7 @@
 <script type="module" src="./admin.js"></script>
 </head>
 <body class="admin">
-<header class="masthead"><span class="mark" aria-hidden="true">✦</span><span>Wedding Photobooth</span></header>
+<header class="masthead"><span class="mark" aria-hidden="true">✦</span><span data-wedding-names></span><time class="wedding-date" data-wedding-date></time></header>
 <main class="admin-layout" hidden>
 <div class="admin-workspace">
 <aside class="admin-sidebar" aria-label="管理選單">
@@ -17,6 +17,8 @@
     <summary>進階工具</summary>
     <button class="secondary" id="open-media" type="button">相片管理</button>
     <button class="secondary" id="open-effect-settings" type="button" hidden>AI 效果設定</button>
+    <button class="secondary" id="open-mode" type="button" hidden>上載模式</button>
+    <button class="secondary" id="open-export" type="button" hidden>批量匯出 ZIP</button>
     <button class="secondary" id="open-reset" type="button">清空相片亭資料</button>
   </details>
 </aside>
@@ -99,15 +101,51 @@
     </select>
     <label for="settings-model">OpenAI 模型</label>
     <select id="settings-model" required></select>
+    <label for="settings-quality">生成畫質</label>
+    <select id="settings-quality" required></select>
     <label for="settings-prompt">提示詞</label>
     <textarea id="settings-prompt" rows="8" maxlength="4000" required></textarea>
     <div class="media-actions"><button type="submit" class="primary">儲存此效果</button></div>
   </form>
   <p id="effect-settings-message" class="message" role="status"></p>
 </dialog>
+<dialog id="mode-dialog" aria-labelledby="mode-title">
+  <div class="media-heading">
+    <h2 id="mode-title">上載模式</h2>
+    <form method="dialog"><button class="secondary">關閉</button></form>
+  </div>
+  <p class="hint">賓客可繼續掃描同一個 QR Code。切換後，已上載的相片及列印佇列會保留。</p>
+  <form id="mode-form" hidden>
+    <label for="upload-mode">賓客上載模式</label>
+    <select id="upload-mode">
+      <option value="ai">AI 效果（使用 iPad）</option>
+      <option value="direct">緊急直接列印（手機提交）</option>
+    </select>
+    <div class="media-actions"><button class="primary" type="submit">套用模式</button></div>
+  </form>
+  <p class="message" id="mode-message" role="status"></p>
+</dialog>
+<dialog id="export-dialog" aria-labelledby="export-title">
+  <div class="media-heading">
+    <h2 id="export-title">批量匯出 ZIP</h2>
+    <form method="dialog"><button id="close-export" class="secondary">關閉</button></form>
+  </div>
+  <p class="hint">匯出原相、所有已完成的效果及列印相片。請在匯出完成前保持此頁開啟。</p>
+  <button class="primary" id="start-export" type="button">下載 ZIP</button>
+  <progress id="export-progress" aria-label="匯出進度" hidden></progress>
+  <p id="export-message" class="message" role="status"></p>
+</dialog>
 <dialog id="reset-dialog" aria-labelledby="reset-title">
   <h2 id="reset-title">清空相片亭資料</h2>
-  <p>此操作會永久刪除所有上載原相、生成效果、合成相片及列印紀錄。下一張相片會由 001 開始編號。</p>
+  <p>此操作會永久刪除所有上載原相、生成效果、合成相片及列印紀錄。下一張相片會由 001 或 D001 開始編號。</p>
+  <dl id="usage" hidden>
+    <div><dt>PostgreSQL 資料庫大小</dt><dd id="database-bytes"></dd></div>
+    <div><dt>私人相片儲存空間</dt><dd id="storage-bytes"></dd></div>
+    <div><dt>上載原相</dt><dd id="original-count"></dd></div>
+    <div><dt>已生成效果</dt><dd id="generated-count"></dd></div>
+    <div><dt>列印紀錄</dt><dd id="print-count"></dd></div>
+  </dl>
+  <p id="usage-message" class="message" role="status"></p>
   <form class="media-actions" method="dialog">
     <button class="secondary" value="cancel" autofocus>取消</button>
     <button class="danger" value="continue">繼續</button>

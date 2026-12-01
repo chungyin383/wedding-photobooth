@@ -51,10 +51,10 @@ If an admin deletion reports a storage error, the database entry may already be 
 
 ## Run the original prototype locally
 
-1. Use Node.js 24 or later. No npm dependencies are required.
+1. Use Node.js 24 or later and run `npm ci`.
 2. Copy `.env.example` to `.env.local`, set `PASSWORD` and set `SESSION_SECRET` to a random value, for example generated with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`. Keep `.env.local` private.
 3. Run `npm run dev`, then open `http://localhost:3000/upload`, `/booth` or `/admin`. The prototype uses an in-memory database and storage; restarting it erases the data. This is not the Supabase backend.
-4. Run `npm test` for local regression tests, including the Supabase handler with mocked storage and database responses. `npm run build` produces the static site in `dist/site`. The database test in `supabase/tests/database.test.sql` requires a local Supabase stack and must **not** be run on the event database: PostgreSQL sequence changes are not rolled back by its test transaction.
+4. Run `npm test` for local regression tests, including the Supabase handler against embedded PostgreSQL with simulated Storage and OpenAI. `npm run build` produces the static site in `dist/site`. The database test in `supabase/tests/database.test.sql` requires a local Supabase stack and must **not** be run on the event database: PostgreSQL sequence changes are not rolled back by its test transaction.
 
 ## Event checks
 
@@ -70,8 +70,16 @@ The images are private, but the QR upload page is public. Tell guests how their 
 
 ## OpenAI generation
 
-The default effects are watercolor (A), retro pop art (B), and black-and-white film (C), using GPT Image 2.5 Flare at low quality. In Admin, open **進階工具 → AI 效果設定** to save a separate prompt and OpenAI model for each effect. Saved settings apply to new generations and survive a photo booth reset. Supabase claims each effect before calling the OpenAI Image Edit API with the selected photo. The booth displays progress until the stored JPEG is available. If generation fails, review the Edge Function log for the upstream status, error code and request ID. Staff can download the original and upload an effect through **進階工具 → 相片管理**.
+The default effects are watercolor (A), retro pop art (B), and black-and-white film (C), using GPT Image 2.5 Flare at low quality. In Admin, open **進階工具 → AI 效果設定** to save a separate prompt, OpenAI model and Low / Medium / High quality setting for each effect. Saved settings apply to new generations and survive a photo booth reset. Supabase claims each effect before calling the OpenAI Image Edit API with the selected photo. The booth displays progress until the stored JPEG is available. If generation fails, review the Edge Function log for the upstream status, error code and request ID. Staff can download the original and upload an effect through **進階工具 → 相片管理**.
 
 The booth requests up to three intermediate previews. Set the Supabase secret `OPENAI_STREAM_PREVIEWS=false` to turn streaming previews off. These previews are shown during generation and only the final JPEG is saved. The booth can still poll for completion after leaving the live preview. OpenAI bills additional output tokens for previews it emits.
 
 Check the [OpenAI API supported locations](https://help.openai.com/en/articles/7947663-chatgpt-and-openai-api-supported-countries-and-territories) when planning where to use the booth.
+
+
+## Wedding-day controls
+
+- Edit `public/wedding.js` to update the names and date shown in all three mastheads.
+- In Admin, open **進階工具 → 上載模式** to switch between AI and emergency direct printing. The QR URL stays the same. Direct uploads create D-prefixed jobs at 1181 × 1748 px. Existing jobs stay available. Returning guests can find their codes on the upload page. A reset invalidates the browser's saved codes.
+- Use **進階工具 → 批量匯出 ZIP** to save originals, all completed effects, and print snapshots. Desktop Chrome or Edge can stream a large ZIP directly to disk. Other browsers use an in-memory download capped at 128 MiB. The ZIP includes a text report if a photo could not be retrieved.
+- Open **進階工具 → 清空相片亭資料** to check database and private photo storage usage without starting a reset.

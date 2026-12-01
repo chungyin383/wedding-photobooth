@@ -9,10 +9,12 @@ for (const route of pages) {
   copyFileSync('public/' + file, 'dist/site/' + file);
   assets[route] = {type: 'text/html; charset=utf-8', body: body.replaceAll('="./', '="/')};
 }
-for (const file of ['style.css', 'config.js', 'common.js', 'print-code.js', 'print-layout.js', 'upload.js', 'booth.js', 'admin.js']) {
+for (const file of ['style.css', 'config.js', 'common.js', 'print-code.js', 'print-layout.js', 'wedding.js', 'guest-receipts.js', 'bulk-export.js', 'upload.js', 'booth.js', 'admin.js']) {
   assets['/' + file] = {type: file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', body: readFileSync('public/' + file, 'utf8')};
   copyFileSync('public/' + file, 'dist/site/' + file);
 }
+copyFileSync('node_modules/@zip.js/zip.js/dist/zip-core.min.js', 'dist/site/zip-core.min.js');
+copyFileSync('node_modules/@zip.js/zip.js/LICENSE', 'dist/site/zip-license.txt');
 assets['/config.js'].body = "export const supabaseUrl = ''; export const supabasePublishableKey = ''; export const useLocalPrototype = true;";
 writeFileSync('dist/site/index.html', '<!doctype html><html lang="zh-Hant-HK"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=./upload.html"><title>上載相片</title></head><body><a href="./upload.html">上載相片</a></body></html>');
 mkdirSync('dist/server', {recursive: true});

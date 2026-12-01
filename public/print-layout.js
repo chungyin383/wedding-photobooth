@@ -3,8 +3,8 @@ export const printWidth = 1181;
 export const panelHeight = 874;
 export const printHeight = panelHeight * 2;
 
-export function cropQuality(sourceWidth, sourceHeight, zoom) {
-  const nativeWidth = Math.min(sourceWidth, sourceHeight * printWidth / panelHeight) / zoom;
+export function cropQuality(sourceWidth, sourceHeight, zoom, cropHeight = panelHeight) {
+  const nativeWidth = Math.min(sourceWidth, sourceHeight * printWidth / cropHeight) / zoom;
   if (nativeWidth < 800) return 'low';
   if (nativeWidth < printWidth) return 'soft';
   return 'good';
