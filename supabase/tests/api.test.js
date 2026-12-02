@@ -10,6 +10,8 @@ import {
   verifyRoleToken,
 } from "../functions/api/handler.js";
 
+import {defaultEffectSettings} from "../functions/api/openai-image.js";
+
 const epoch = "11111111-1111-4111-8111-111111111111";
 const fixtureCrop = (height = 874) => Uint8Array.of(
   255, 216, 255, 192, 0, 11, 8, height >> 8, height & 255, 4, 157, 1, 1, 17, 0, 255, 217,
@@ -28,7 +30,8 @@ test("print codes retain current and legacy formats", () => {
   assert.deepEqual(parsePrintCode("A003"), {photoCode: "003", effect: 1});
   assert.deepEqual(parsePrintCode("C999"), {photoCode: "999", effect: 3});
   assert.deepEqual(parsePrintCode("0032"), {photoCode: "003", effect: 2});
-  assert.equal(parsePrintCode("D003"), null);
+  assert.deepEqual(parsePrintCode("D003"), {photoCode: "003", effect: 4});
+  assert.equal(parsePrintCode("X003"), null);
 });
 
 test("JPEG limits and mock output preserve bytes", () => {
@@ -109,7 +112,9 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
   const prints = new Map();
   const files = new Map();
   const openAIKey = "sk-fake-secret";
-  const savedSettings = new Map();
+  const savedSettings = new Map([1, 2, 3].map(effect => [effect, {
+    ...defaultEffectSettings(effect), name: "效果 " + "ABC"[effect - 1], active: true,
+  }]));
   const customSetting = {effect: 3, model: "gpt-image-2.6-flare", prompt: "Restyle as soft monochrome film.", quality: "high"};
   const openAICalls = [];
   let streamPreviews = false;
@@ -274,13 +279,9 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     if (url.pathname.startsWith("/rest/v1/")) {
       const table = url.pathname.split("/").at(-1);
       if (table === "photobooth_effect_settings") {
-        if (options.method === "POST") {
-          const item = JSON.parse(options.body);
-          savedSettings.set(item.effect, item);
-          return response(null, 201);
-        }
         const selected = Number(url.searchParams.get("effect")?.slice(3));
         const rows = [...savedSettings.values()].filter(item => !selected || item.effect === selected);
+        if (options.method === "PATCH" && rows.length) Object.assign(rows[0], JSON.parse(options.body));
         return response(rows);
       }
       if (table === "photobooth_generations" && options.method === "PATCH") {
@@ -409,9 +410,10 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     assert.equal((await saveSettings("admin", {...customSetting, model: "invalid"})).status, 400);
     assert.equal((await saveSettings("admin", {...customSetting, prompt: "  "})).status, 400);
     const saved = await saveSettings("admin", {...customSetting, prompt: " " + customSetting.prompt + " "});
-    assert.deepEqual(await saved.json(), customSetting);
+    const updatedSetting = {...settings.effects[2], ...customSetting};
+    assert.deepEqual(await saved.json(), updatedSetting);
     const updated = await (await send(settingsPath, "admin")).json();
-    assert.deepEqual(updated.effects, [...settings.effects.slice(0, 2), customSetting]);
+    assert.deepEqual(updated.effects, [...settings.effects.slice(0, 2), updatedSetting]);
     useOpenAI = true;
     const startEffect = (code) => send(`/api/generations/${code}`, "booth", {method: "POST"});
     const checkEffect = (code) => send(`/api/generations/${code}`, "booth");
@@ -515,7 +517,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     storageUnavailable = false;
     assert.equal((await reset("admin")).status, 204);
     assert.equal(files.size, 0);
-    assert.deepEqual(savedSettings.get(3), customSetting);
+    assert.deepEqual(savedSettings.get(3), updatedSetting);
     assert.deepEqual(await (await send("/api/prints", "admin")).json(), []);
     const nextUpload = await send("/api/uploads", null, {method:"POST", headers:{"Content-Type":"image/jpeg"}, body:original});
     assert.deepEqual(await nextUpload.json(), {code:"001", epoch});

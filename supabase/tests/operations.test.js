@@ -18,6 +18,7 @@ test('real SQL and Edge API preserve AI jobs across direct uploads, races and re
     `);
     const directory = new URL('../migrations/', import.meta.url);
     const files = (await readdir(directory)).filter(name => name.endsWith('.sql')).sort();
+    const catalog = files.pop();
     const migration = files.pop();
     for (const name of files) await db.exec(await readFile(new URL(name, directory), 'utf8'));
     await db.exec(`
@@ -25,10 +26,25 @@ test('real SQL and Edge API preserve AI jobs across direct uploads, races and re
       select public.photobooth_create_upload('existing.jpg');
     `);
     await db.exec(await readFile(new URL(migration, directory), 'utf8'));
+    await db.exec(`
+      insert into public.photobooth_uploads(code, storage_path) values ('D999', 'legacy-direct.jpg');
+      insert into public.photobooth_prints(upload_id, effect, code, snapshot_path, uploaded_at, printed)
+      select id, 4, code, storage_path, uploaded_at, true from public.photobooth_uploads where code = 'D999';
+    `);
+    await db.exec(await readFile(new URL(catalog, directory), 'utf8'));
     const query = async (sql, params = []) => (await db.query(sql, params)).rows;
     const scalar = async (sql, params) => (await query(sql + ' as value', params))[0].value;
     assert.equal((await query('select quality from public.photobooth_effect_settings where effect=1'))[0].quality, 'low');
+    assert.deepEqual(await query(`
+      select u.code, p.effect, p.printed from public.photobooth_uploads u
+      join public.photobooth_prints p on p.upload_id = u.id where p.code = 'X999'
+    `), [{code:'X999', effect:24, printed:true}]);
+    assert.deepEqual(await query('select name, model, prompt from public.photobooth_effect_settings where effect=1'),
+      [{name:'效果 A', model:'test-model', prompt:'existing prompt'}]);
+    await db.exec("delete from public.photobooth_prints where code='X999'; delete from public.photobooth_uploads where code='X999';");
     for (const role of ['anon', 'authenticated']) {
+      assert.equal(await scalar("select has_function_privilege($1, 'public.photobooth_add_effect(text,text,text,text)', 'execute')", [role]), false);
+      assert.equal(await scalar("select has_function_privilege($1, 'public.photobooth_available_effects(text)', 'execute')", [role]), false);
       assert.equal(await scalar("select has_function_privilege($1, 'public.photobooth_export_manifest()', 'execute')", [role]), false);
       assert.equal(await scalar("select has_function_privilege($1, 'public.photobooth_submit_upload(text,uuid,uuid,integer,text)', 'execute')", [role]), false);
     }
@@ -73,8 +89,19 @@ test('real SQL and Edge API preserve AI jobs across direct uploads, races and re
         const selected = url.searchParams.get('select');
         const code = url.searchParams.get('code')?.slice(3);
         const id = url.searchParams.get('id')?.slice(3);
-        const rows = await query(`select ${selected} from public.${path}${id ? ' where id = $1' : code ? ' where code = $1' : ''}`,
-          id || code ? [id || code] : []);
+        const effect = url.searchParams.get('effect')?.slice(3);
+        if (path === 'photobooth_effect_settings' && options.method === 'PATCH') {
+          const changes = Object.entries(JSON.parse(options.body));
+          const assignments = changes.map(([field], index) => `${field}=$${index + 2}`);
+          return json(await query(`update public.${path} set ${assignments.join(',')} where effect = $1 returning *`,
+            [effect, ...changes.map(([, value]) => value)]));
+        }
+        if (path === 'photobooth_generations' && url.searchParams.has('upload_code')) {
+          return json(await query(`select ${selected} from public.${path} where upload_code = $1 and effect = $2`,
+            [url.searchParams.get('upload_code').slice(3), effect]));
+        }
+        const rows = await query(`select ${selected} from public.${path}${id ? ' where id = $1' : code ? ' where code = $1' : effect ? ' where effect = $1' : ''}`,
+          id || code || effect ? [id || code || effect] : []);
         return json(rows);
       }
       if (options.method === 'DELETE') {
@@ -135,21 +162,21 @@ test('real SQL and Edge API preserve AI jobs across direct uploads, races and re
     const id = crypto.randomUUID();
     const duplicates = await Promise.all([submit(direct, id), submit(direct, id)]);
     assert.deepEqual(duplicates.map(response => response.status).sort(), [200, 201]);
-    for (const response of duplicates) assert.equal((await response.json()).code, 'D001');
+    for (const response of duplicates) assert.equal((await response.json()).code, 'X001');
     assert.equal(photoFiles.size, 4);
-    assert.equal((await send('/api/prints/D001', {method:'POST', token:booth, body:crop(1748)})).status, 404);
-    assert.equal((await send('/api/prints/D001', {token:booth})).status, 401);
-    assert.equal((await send('/api/prints/D001', {token:admin})).status, 200);
-    assert.equal((await send('/api/prints/D001', {method:'PATCH', token:admin, body:'{"printed":true}'})).status, 200);
+    assert.equal((await send('/api/prints/X001', {method:'POST', token:booth, body:crop(1748)})).status, 404);
+    assert.equal((await send('/api/prints/X001', {token:booth})).status, 401);
+    assert.equal((await send('/api/prints/X001', {token:admin})).status, 200);
+    assert.equal((await send('/api/prints/X001', {method:'PATCH', token:admin, body:'{"printed":true}'})).status, 200);
     const queue = await (await send('/api/prints', {token:admin})).json();
-    assert.deepEqual(queue.map(row => row.code).sort(), ['B001', 'D001']);
-    assert.ok(queue.find(row => row.code === 'D001').printed);
+    assert.deepEqual(queue.map(row => row.code).sort(), ['B001', 'X001']);
+    assert.ok(queue.find(row => row.code === 'X001').printed);
 
     assert.equal((await send('/api/admin/export', {token:booth})).status, 401);
     assert.equal((await send('/api/admin/usage')).status, 401);
     const manifest = await (await send('/api/admin/export', {token:admin})).json();
     assert.deepEqual(manifest.map(item => item.kind + '/' + item.code),
-      ['generated/A001', 'generated/B001', 'originals/001', 'originals/D001', 'prints/B001', 'prints/D001']);
+      ['generated/A001', 'generated/B001', 'originals/001', 'originals/X001', 'prints/B001', 'prints/X001']);
     const generated = manifest[0];
     const exportPath = '/api/admin/export/generated/' + generated.id;
     assert.equal((await send(exportPath)).status, 401);
@@ -161,13 +188,46 @@ test('real SQL and Edge API preserve AI jobs across direct uploads, races and re
     assert.equal(usage.storageBytes, 4 * crop(874).length);
     assert.ok(usage.databaseBytes > 0);
 
-    assert.equal((await send('/api/media/originals/D001', {method:'DELETE', token:admin})).status, 204);
-    assert.equal((await send('/api/prints/D001', {token:admin})).status, 200);
+    assert.equal((await send('/api/media/originals/X001', {method:'DELETE', token:admin})).status, 204);
+    assert.equal((await send('/api/prints/X001', {token:admin})).status, 200);
     assert.equal((await changeMode('ai', direct.revision)).status, 200);
     const normal = await state();
     assert.equal((await submit(ai)).status, 409);
     assert.equal((await submit(direct)).status, 409);
     assert.equal((await (await submit(normal)).json()).code, '002');
+    const settings = '/api/admin/effect-settings';
+    const edit = (suffix, method, fields, token = admin) => send(settings + suffix, {
+      method, token, body:JSON.stringify(fields),
+    });
+    const style = {name:'膠片風格', model:'gpt-image-2.5-flare', prompt:'Use a film aesthetic.', quality:'low'};
+    assert.equal((await edit('', 'POST', style, booth)).status, 401);
+    assert.equal((await edit('', 'POST', {...style, name:'  '})).status, 400);
+    const added = await edit('', 'POST', style);
+    assert.equal(added.status, 201);
+    assert.equal((await added.json()).effect, 4);
+    assert.equal((await edit('/4', 'PUT', {...style, name:'復古膠片'})).status, 200);
+    const options = async code => (await send('/api/booth/effects/' + code, {token:booth})).json();
+    assert.deepEqual((await options('001')).at(-1), {effect:4, name:'復古膠片'});
+    const generation = (code, method = 'POST') => send('/api/generations/' + code, {method, token:booth});
+    const generatedD = await (await generation('D001')).json();
+    assert.equal(generatedD.code, 'D001');
+    await query("update public.photobooth_generations set ready_at=now() where id=$1", [generatedD.id]);
+    assert.equal((await send('/api/media/effects/D001', {token:admin})).status, 200);
+    assert.equal((await send('/api/prints/D001', {method:'POST', token:booth,
+      headers:{'X-Generation-Id':generatedD.id, 'Content-Type':'image/jpeg'}, body:crop(1748)})).status, 200);
+    assert.equal((await (await send('/api/prints', {token:admin})).json()).find(item => item.code === 'D001').effectName, '復古膠片');
+
+    assert.equal((await edit('/4', 'PATCH', {active:false})).status, 200);
+    assert.equal((await options('001')).at(-1).effect, 4);
+    assert.ok(!(await options('002')).some(item => item.effect === 4));
+    const retired = await generation('D002');
+    assert.equal(retired.status, 409);
+    assert.equal((await retired.json()).reason, 'effect_unavailable');
+    assert.equal((await (await generation('D001')).json()).id, generatedD.id);
+    assert.ok((await (await send('/api/admin/export', {token:admin})).json()).some(item => item.kind === 'generated' && item.code === 'D001'));
+    assert.equal((await edit('/4', 'PATCH', {active:true})).status, 200);
+    assert.equal((await options('002')).at(-1).name, '復古膠片');
+
     const resetId = crypto.randomUUID();
     assert.equal((await reset(resetId)).status, 204);
     const restarted = await state();
@@ -179,9 +239,10 @@ test('real SQL and Edge API preserve AI jobs across direct uploads, races and re
     assert.equal((await state()).epoch, restarted.epoch);
     assert.equal(photoFiles.size, 0);
     assert.equal((await query('select quality from public.photobooth_effect_settings where effect=1'))[0].quality, 'medium');
+    assert.equal((await options('001')).at(-1).name, '復古膠片');
     assert.equal((await (await submit(restarted)).json()).code, '001');
     assert.equal((await changeMode('direct', restarted.revision)).status, 200);
-    assert.equal((await (await submit(await state())).json()).code, 'D001');
+    assert.equal((await (await submit(await state())).json()).code, 'X001');
   } finally {
     globalThis.fetch = originalFetch;
     await db.close();

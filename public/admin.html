@@ -69,7 +69,7 @@
   <h2 id="effect-title">上載手動效果</h2>
   <form id="effect-form">
     <label for="effect-code">效果編號（如 A001）</label>
-    <input id="effect-code" name="code" type="text" pattern="[A-Ca-c][0-9]{3}" maxlength="4" autocapitalize="characters" required>
+    <input id="effect-code" name="code" type="text" pattern="[A-WYZa-wyz][0-9]{3}" maxlength="4" autocapitalize="characters" required>
     <label for="effect-file">效果相片</label>
     <input id="effect-file" name="photo" type="file" accept="image/*" required>
     <p class="hint">相片會置中裁剪以配合列印版面。已確認的列印相片會保留。</p>
@@ -96,18 +96,22 @@
   <p class="hint">設定適用於之後新生成的相片。已有的效果會繼續使用原來的相片。</p>
   <form id="effect-settings-form" hidden>
     <label for="settings-effect">效果</label>
-    <select id="settings-effect">
-      <option value="1">效果 A</option>
-      <option value="2">效果 B</option>
-      <option value="3">效果 C</option>
-    </select>
+    <div class="settings-picker">
+      <select id="settings-effect"></select>
+      <button id="new-effect" type="button" class="secondary">新增效果</button>
+    </div>
+    <label for="settings-name">效果名稱</label>
+    <input id="settings-name" maxlength="40" required>
     <label for="settings-model">OpenAI 模型</label>
     <select id="settings-model" required></select>
     <label for="settings-quality">生成畫質</label>
     <select id="settings-quality" required></select>
     <label for="settings-prompt">提示詞</label>
     <textarea id="settings-prompt" rows="8" maxlength="4000" required></textarea>
-    <div class="media-actions"><button type="submit" class="primary">儲存此效果</button></div>
+    <div class="media-actions settings-actions">
+      <button id="toggle-effect" type="button" class="secondary"></button>
+      <button type="submit" class="primary">儲存此效果</button>
+    </div>
   </form>
   <p id="effect-settings-message" class="message" role="status"></p>
 </dialog>
@@ -139,7 +143,7 @@
 </dialog>
 <dialog id="reset-dialog" aria-labelledby="reset-title">
   <h2 id="reset-title">清空相片亭資料</h2>
-  <p>此操作會永久刪除所有原圖、生成效果、合成相片及列印紀錄。下一張相片會由 001 或 D001 開始編號。</p>
+  <p>此操作會永久刪除所有原圖、生成效果、合成相片及列印紀錄。下一張相片會由 001 或 X001 開始編號。</p>
   <dl id="usage" hidden>
     <div><dt>PostgreSQL 資料庫大小</dt><dd id="database-bytes"></dd></div>
     <div><dt>私人相片儲存空間</dt><dd id="storage-bytes"></dd></div>

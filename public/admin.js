@@ -1,6 +1,7 @@
 import {browserZipLimit, exportBytes, writePhotoZip} from './bulk-export.js';
 import {useLocalPrototype} from './config.js';
 import {element, effects, loadImage, request, requireRole, toJpeg} from './common.js';
+import {effectLetters} from './print-code.js';
 import {drawPrintPanel, panelHeight, printWidth} from './print-layout.js';
 
 await requireRole('admin');
@@ -110,7 +111,7 @@ function row(order) {
   const key = path + '#' + (order.id ?? order.uploadedAt);
   const thumbnail = photoPreview(path, key, '列印相片 ' + order.code, 'order-thumb');
   const caption = create('div', '');
-  caption.append(create('strong', 'order-code', order.code), create('span', 'order-effect', effects[order.effect]));
+  caption.append(create('strong', 'order-code', order.code), create('span', 'order-effect', order.effectName ?? effects[order.effect]));
   const minutes = create('time', 'order-time', timeFormatter.format(new Date(order.uploadedAt)));
   minutes.dateTime = order.uploadedAt;
   const download = create('button', 'download', '下載 JPEG');
@@ -209,7 +210,7 @@ async function refresh(manual = false) {
 }
 
 search.addEventListener('input', () => {
-  search.value = search.value.toUpperCase().replace(/[^A-D0-9]/g, '');
+  search.value = search.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
   render();
 });
 sort.addEventListener('change', render);
@@ -478,7 +479,7 @@ element('reset-confirm-form').addEventListener('submit', async event => {
     search.value = '';
     printed = false;
     render();
-    message.textContent = '已清空相片亭資料，下一張相片編號為 001 或 D001。';
+    message.textContent = '已清空相片亭資料，下一張相片編號為 001 或 X001。';
     resetConfirmDialog.close();
   } catch (error) {
     resetMessage.textContent = error.message;
@@ -491,7 +492,10 @@ const openEffectSettings = element('open-effect-settings');
 const effectSettingsDialog = element('effect-settings-dialog');
 const effectSettingsForm = element('effect-settings-form');
 const settingsEffect = element('settings-effect');
+const settingsName = element('settings-name');
 const settingsModel = element('settings-model');
+const toggleEffect = element('toggle-effect');
+const newEffect = element('new-effect');
 const settingsQuality = element('settings-quality');
 const settingsPrompt = element('settings-prompt');
 const settingsMessage = element('effect-settings-message');
@@ -499,12 +503,54 @@ const settingsControls = Array.from(effectSettingsForm.elements);
 let effectDrafts;
 let settingsBusy = false;
 
+function updateEffectOptions(selected) {
+  const options = [...effectDrafts.values()].filter(item => item.effect).map(item => new Option(
+    effectLetters[item.effect] + ' · ' + item.name + (item.active ? '' : '（已停用）'), item.effect
+  ));
+  newEffect.hidden = effectDrafts.size - 1 >= Object.keys(effectLetters).length;
+  if (!newEffect.hidden) options.push(new Option('新增效果', 0));
+  settingsEffect.replaceChildren(...options);
+  settingsEffect.value = selected || options[0].value;
+}
+
 function showEffectSettings() {
   const current = effectDrafts.get(Number(settingsEffect.value));
+  settingsName.value = current.name;
   settingsModel.value = current.model;
   settingsQuality.value = current.quality;
   settingsPrompt.value = current.prompt;
+  toggleEffect.hidden = !current.effect;
+  toggleEffect.textContent = current.active ? '停用此效果' : '重新啟用';
   settingsMessage.textContent = '';
+}
+
+async function saveEffectChange(path, method, body) {
+  settingsBusy = true;
+  settingsControls.forEach(control => {control.disabled = true;});
+  settingsMessage.textContent = '儲存中…';
+  try {
+    const saved = await (await request(path, {
+      method, headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
+    })).json();
+    const previous = effectDrafts.get(saved.effect);
+    if (method === 'PATCH') {
+      // Keep edits made before the status change while showing the saved status.
+      previous.active = saved.active;
+    } else {
+      effectDrafts.set(saved.effect, saved);
+      if (method === 'POST') effectDrafts.set(0, {...effectDrafts.get(0), name:'', prompt:'', quality:'low'});
+    }
+    updateEffectOptions(saved.effect);
+    showEffectSettings();
+    const action = method === 'PATCH' ? (saved.active ? '已重新啟用' : '已停用') : '已儲存';
+    settingsMessage.textContent = action + '「' + saved.name + '」。';
+    void refresh();
+  } catch (error) {
+    settingsMessage.textContent = error.message;
+  } finally {
+    settingsBusy = false;
+    settingsControls.forEach(control => {control.disabled = false;});
+  }
 }
 
 openEffectSettings.hidden = useLocalPrototype;
@@ -518,6 +564,8 @@ openEffectSettings.addEventListener('click', async () => {
     const response = await request('/api/admin/effect-settings');
     const {models, qualities, effects: saved} = await response.json();
     effectDrafts = new Map(saved.map(settings => [settings.effect, settings]));
+    effectDrafts.set(0, {effect:0, name:'', model:models[0], quality:'low', prompt:'', active:true});
+    updateEffectOptions();
     settingsModel.replaceChildren(...models.map(model => new Option(model, model)));
     const labels = {low:'低（Low）', medium:'中（Medium）', high:'高（High）'};
     settingsQuality.replaceChildren(...qualities.map(quality => new Option(labels[quality], quality)));
@@ -531,36 +579,38 @@ openEffectSettings.addEventListener('click', async () => {
 });
 
 settingsEffect.addEventListener('change', showEffectSettings);
+newEffect.addEventListener('click', () => {
+  settingsEffect.value = '0';
+  showEffectSettings();
+  settingsName.focus();
+});
 effectSettingsForm.addEventListener('input', event => {
-  if (![settingsModel, settingsQuality, settingsPrompt].includes(event.target)) return;
+  if (![settingsName, settingsModel, settingsQuality, settingsPrompt].includes(event.target)) return;
   const current = effectDrafts.get(Number(settingsEffect.value));
+  current.name = settingsName.value;
   current.model = settingsModel.value;
   current.quality = settingsQuality.value;
   current.prompt = settingsPrompt.value;
   settingsMessage.textContent = '未儲存的更改';
 });
 
-effectSettingsForm.addEventListener('submit', async event => {
+const effectSettingsPath = '/api/admin/effect-settings';
+
+effectSettingsForm.addEventListener('submit', event => {
   event.preventDefault();
   if (settingsBusy) return;
   const effect = Number(settingsEffect.value);
-  settingsBusy = true;
-  settingsControls.forEach(control => {control.disabled = true;});
-  settingsMessage.textContent = '儲存中…';
-  try {
-    const response = await request('/api/admin/effect-settings/' + effect, {
-      method:'PUT', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(effectDrafts.get(effect)),
-    });
-    effectDrafts.set(effect, await response.json());
-    showEffectSettings();
-    settingsMessage.textContent = effects[effect] + '已儲存。';
-  } catch (error) {
-    settingsMessage.textContent = error.message;
-  } finally {
-    settingsBusy = false;
-    settingsControls.forEach(control => {control.disabled = false;});
-  }
+  const {name, model, quality, prompt} = effectDrafts.get(effect);
+  const suffix = effect ? '/' + effect : '';
+  void saveEffectChange(effectSettingsPath + suffix, effect ? 'PUT' : 'POST', {name, model, quality, prompt});
+});
+
+toggleEffect.addEventListener('click', () => {
+  if (settingsBusy) return;
+  const effect = Number(settingsEffect.value);
+  const current = effectDrafts.get(effect);
+  if (current.active && !window.confirm('停用此效果？賓客仍可重印已有的效果相片。')) return;
+  void saveEffectChange(effectSettingsPath + '/' + effect, 'PATCH', {active:!current.active});
 });
 
 function formatBytes(bytes) {
