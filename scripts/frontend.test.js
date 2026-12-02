@@ -3,10 +3,16 @@ import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 
 test('Pages build uses relative assets and contains no server bundle', async () => {
+  const stylesheet = await readFile('public/style.css', 'utf8');
   for (const page of ['upload', 'booth', 'admin']) {
     const html = await readFile('dist/site/' + page + '.html', 'utf8');
     assert.match(html, /src="\.\/wedding-masthead\.webp"/);
-    assert.match(html, /href="\.\/style\.css\?v=\d+"/);
+    if (page === 'upload') {
+      assert.ok(html.split('</head>')[0].includes('<style>\n' + stylesheet + '</style>'));
+      assert.doesNotMatch(html, /rel="stylesheet"/);
+    } else {
+      assert.match(html, /href="\.\/style\.css\?v=\d+"/);
+    }
     const script = page === 'upload' ? /src="\.\/upload\.js\?v=\d+"/ : new RegExp('src="\\./' + page + '\\.js"');
     assert.match(html, script);
     assert.doesNotMatch(html, /(?:src|href)="\//);

@@ -2,15 +2,18 @@ import {mkdirSync, existsSync, readFileSync, writeFileSync, copyFileSync} from '
 
 const pages = ['/upload', '/booth', '/admin'];
 const assets = {};
+const stylesheet = readFileSync('public/style.css', 'utf8');
 mkdirSync('dist/site', {recursive: true});
 for (const route of pages) {
   const file = route.slice(1) + '.html';
-  const body = readFileSync('public/' + file, 'utf8');
-  copyFileSync('public/' + file, 'dist/site/' + file);
+  // Keep the upload page styled from its first paint, even on a cold connection.
+  const body = readFileSync('public/' + file, 'utf8')
+    .replace(/<link rel="stylesheet" href="\.\/style\.css\?v=\d+" data-inline>/, () => '<style>\n' + stylesheet + '</style>');
+  writeFileSync('dist/site/' + file, body);
   assets[route] = {type: 'text/html; charset=utf-8', body: body.replaceAll('="./', '="/')};
 }
 for (const file of ['style.css', 'config.js', 'common.js', 'print-code.js', 'print-layout.js', 'guest-receipts.js', 'bulk-export.js', 'upload.js', 'booth.js', 'admin.js']) {
-  assets['/' + file] = {type: file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', body: readFileSync('public/' + file, 'utf8')};
+  assets['/' + file] = {type: file === 'style.css' ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', body: file === 'style.css' ? stylesheet : readFileSync('public/' + file, 'utf8')};
   copyFileSync('public/' + file, 'dist/site/' + file);
 }
 const masthead = 'wedding-masthead.webp';
