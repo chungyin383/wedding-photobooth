@@ -129,7 +129,7 @@ export async function editPhoto(key, bytes, {model, prompt, quality = "low"}, on
   form.set("model", model);
   form.set("image", new Blob([bytes], {type: "image/jpeg"}), "photo.jpg");
   form.set("prompt", prompt);
-  form.set("size", "1536x1024");
+  form.set("size", "1184x880");
   form.set("quality", quality);
   form.set("output_format", "jpeg");
   form.set("output_compression", "85");

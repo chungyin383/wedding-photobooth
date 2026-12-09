@@ -135,6 +135,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
       assert.equal(options.body.get("model"), customSetting.model);
       assert.equal(options.body.get("prompt"), customSetting.prompt);
       assert.equal(options.body.get("quality"), customSetting.quality);
+      assert.equal(options.body.get("size"), "1184x880");
       assert.equal(options.body.get("output_format"), "jpeg");
       assert.equal(options.body.get("image").type, "image/jpeg");
       assert.equal(options.body.get("stream"), streamPreviews ? "true" : null);
