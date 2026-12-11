@@ -18,6 +18,8 @@ test('real SQL and Edge API preserve AI jobs across direct uploads, races and re
     `);
     const directory = new URL('../migrations/', import.meta.url);
     const files = (await readdir(directory)).filter(name => name.endsWith('.sql')).sort();
+    // Seed legacy records at their historical schema versions, even as migrations are added.
+    const later = files.splice(files.indexOf('20261211150147_delete_matching_print_with_effect.sql'));
     const catalog = files.pop();
     const migration = files.pop();
     for (const name of files) await db.exec(await readFile(new URL(name, directory), 'utf8'));
@@ -32,6 +34,7 @@ test('real SQL and Edge API preserve AI jobs across direct uploads, races and re
       select id, 4, code, storage_path, uploaded_at, true from public.photobooth_uploads where code = 'D999';
     `);
     await db.exec(await readFile(new URL(catalog, directory), 'utf8'));
+    for (const name of later) await db.exec(await readFile(new URL(name, directory), 'utf8'));
     const query = async (sql, params = []) => (await db.query(sql, params)).rows;
     const scalar = async (sql, params) => (await query(sql + ' as value', params))[0].value;
     assert.equal((await query('select quality from public.photobooth_effect_settings where effect=1'))[0].quality, 'low');
@@ -227,6 +230,19 @@ test('real SQL and Edge API preserve AI jobs across direct uploads, races and re
     assert.ok((await (await send('/api/admin/export', {token:admin})).json()).some(item => item.kind === 'generated' && item.code === 'D001'));
     assert.equal((await edit('/4', 'PATCH', {active:true})).status, 200);
     assert.equal((await options('002')).at(-1).name, '復古膠片');
+
+    const [{snapshot_path: oldPrint}] = await query("select snapshot_path from public.photobooth_prints where code='D001'");
+    assert.ok(photoFiles.has(oldPrint));
+    assert.equal((await send('/api/media/effects/D001', {method:'DELETE', token:admin})).status, 204);
+    assert.equal(photoFiles.has(oldPrint), false);
+    assert.equal((await send('/api/prints/D001', {token:admin})).status, 404);
+    assert.equal((await send('/api/prints/B001', {token:admin})).status, 200);
+    const fresh = await (await generation('D001')).json();
+    assert.notEqual(fresh.id, generatedD.id);
+    await query("update public.photobooth_generations set ready_at=now() where id=$1", [fresh.id]);
+    assert.equal((await send('/api/prints/D001', {method:'POST', token:booth,
+      headers:{'X-Generation-Id':fresh.id, 'Content-Type':'image/jpeg'}, body:crop(1748)})).status, 200);
+    assert.equal((await send('/api/prints/D001', {token:admin})).status, 200);
 
     const resetId = crypto.randomUUID();
     assert.equal((await reset(resetId)).status, 204);
