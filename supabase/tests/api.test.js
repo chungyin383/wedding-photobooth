@@ -273,7 +273,10 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
         const item = generations.get(keyOf(args.p_code, args.p_effect));
         if (!item) return response({found: false});
         generations.delete(keyOf(args.p_code, args.p_effect));
-        return response({found: true, storage_path: item.storage_path});
+        const code = "ABC"[args.p_effect - 1] + args.p_code;
+        const snapshot_path = prints.get(code)?.snapshot_path;
+        prints.delete(code);
+        return response({found: true, storage_path: item.storage_path, snapshot_path});
       }
       return response({error: `unknown rpc ${name}`}, 404);
     }
@@ -499,11 +502,15 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     });
     assert.deepEqual(await status.json(), {printed: true});
     assert.equal((await (await send("/api/prints", "admin")).json())[0].printed, true);
+    const oldSnapshot = prints.get("A001").snapshot_path;
+    assert.ok(files.has(oldSnapshot));
     assert.equal((await send("/api/media/effects/A001", "admin", {method: "DELETE"})).status, 204);
-    assert.equal((await send("/api/prints/A001", "admin")).status, 200);
+    assert.equal(files.has(oldSnapshot), false);
+    assert.equal((await send("/api/uploads/001", "booth")).status, 200);
+    assert.equal((await send("/api/prints/A001", "admin")).status, 404);
     assert.equal((await send("/api/media/originals/001", "admin", {method: "DELETE"})).status, 204);
     assert.equal((await send("/api/uploads/001", "booth")).status, 404);
-    assert.equal((await send("/api/prints/A001", "admin")).status, 200);
+    assert.equal((await send("/api/prints/A001", "admin")).status, 404);
     const resetId = crypto.randomUUID();
     const reset = (role, confirmation = "RESET") => send("/api/admin/reset", role, {
       method: "POST", body: JSON.stringify({id: resetId, confirmation}),
@@ -511,7 +518,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     assert.equal((await reset(null)).status, 401);
     assert.equal((await reset("booth")).status, 401);
     assert.equal((await reset("admin", "CANCEL")).status, 400);
-    assert.equal(prints.size, 1);
+    assert.equal(prints.size, 0);
     storageUnavailable = true;
     assert.equal((await reset("admin")).status, 503);
     assert.equal((await send("/api/uploads", null, {method:"POST", headers:{"Content-Type":"image/jpeg"}, body:original})).status, 409);

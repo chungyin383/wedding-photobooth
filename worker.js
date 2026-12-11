@@ -147,7 +147,11 @@ async function photoManagement(request, env, url) {
   if (originals) {
     await db.prepare('UPDATE uploads SET deleted = 1 WHERE id = ?').bind(id).first();
   } else {
-    await db.prepare('DELETE FROM generations WHERE upload_id = ? AND effect = ? AND photo_key = ?').bind(id, order.effect, row.photo_key).first();
+    const removed = await db.prepare('DELETE FROM generations WHERE upload_id = ? AND effect = ? AND photo_key = ? RETURNING photo_key').bind(id, order.effect, row.photo_key).first();
+    if (removed) {
+      const print = await db.prepare('DELETE FROM prints WHERE upload_id = ? AND effect = ? RETURNING photo_key').bind(id, order.effect).first();
+      if (print) await env.BUCKET.delete(print.photo_key);
+    }
   }
   return new Response(null, {status: 204, headers: {'Cache-Control': 'no-store'}});
 }

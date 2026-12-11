@@ -24,7 +24,7 @@ Use written Traditional Chinese and preserve the prototype's iPad portrait and l
 - For `003`, effect A is `A003` and effect B is `B003`. Before calling the mock or real provider, look up the pair of upload and effect. Return the stored result if ready or join the existing job if pending. Use a database uniqueness constraint and claim a job atomically before issuing a billable provider request.
 - Example. A guest generates A and B, returns to A, and confirms only B. A appears immediately on revisit. Admin's print queue contains only `B003`. Photo management lists both effects.
 - Guests have no regenerate action for a stored effect. Uploading the same file again creates a new code and allows new effects. An explicit staff deletion clears the stored effect and lets the booth generate it again if the original is available.
-- Confirmation creates at most one print record per code. The print JPEG is its own snapshot. Deleting an original or effect does not delete or change an existing print snapshot.
+- Confirmation creates at most one print record per code. The print JPEG is its own snapshot. Deleting an original preserves existing prints. Deleting an effect removes its combined JPEG and matching print record, pending or printed.
 
 ## Production stack and access
 
@@ -35,7 +35,7 @@ Use written Traditional Chinese and preserve the prototype's iPad portrait and l
 
 ## Staff troubleshooting
 
-On the admin page, open **進階工具 → 相片管理**. Show **上載原相** and **已生成效果** separately, including effects in progress. Allow individual deletion with an explicit confirmation. A deleted original disappears from booth lookup. An effect can be regenerated after a staff member deletes it. Keep previous print records intact.
+On the admin page, open **進階工具 → 相片管理**. Show **上載原相** and **已生成效果** separately, including effects in progress. Allow individual deletion with an explicit confirmation. A deleted original disappears from booth lookup. An effect can be regenerated after a staff member deletes it. Keep other effects and their prints intact.
 
 ## Suggested implementation order
 

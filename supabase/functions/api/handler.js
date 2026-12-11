@@ -790,7 +790,7 @@ async function photoManagement(request, env, url) {
       ? await rpc(env, "photobooth_delete_upload", {p_code: code})
       : await rpc(env, "photobooth_delete_generation", {p_code: order.photoCode, p_effect: order.effect});
     if (!result?.found) return error("找不到此相片。", 404);
-    await deletePhoto(env, result.storage_path);
+    await Promise.all([deletePhoto(env, result.storage_path), deletePhoto(env, result.snapshot_path)]);
     return new Response(null, {status: 204, headers: {"Cache-Control": "no-store"}});
   }
   if (request.method !== "GET") return error("無法處理此請求。", 405);

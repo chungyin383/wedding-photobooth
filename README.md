@@ -62,7 +62,7 @@ Before the event, test the deployed system on the actual phone, iPads and printe
 
 1. Upload a photo, generate A and B, and return to A: the stored A should appear immediately. Refresh while an effect is pending and check that it finishes.
 2. Confirm only B. In admin, verify the queue contains B but not A; **進階工具 → 相片管理** must list the original and both effects, including any pending effects.
-3. Cancel a deletion and check that nothing changes. Test deleting an effect and regenerating it, and verify that deleting the original or effect does not affect a previously confirmed print.
+3. Cancel a deletion and check that nothing changes. Delete B and verify that its print and combined JPEG disappear while the original and A remain. Regenerate B and confirm a fresh print. Deleting the original alone preserves existing prints.
 4. Download the JPEG and compare it with the booth preview. Print a test on the Canon SELPHY CP1500 using Postcard/P Size (100 × 148 mm) and Borderless. Both image panels must fill the page edge to edge.
 5. Verify booth credentials cannot call admin routes and vice versa. The *same* password can sign in to either role, so anyone who knows it can also enter admin. Give it only to trusted staff.
 

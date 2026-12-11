@@ -259,7 +259,7 @@ function mediaItem(image, kind) {
     pendingDelete = {path, key, kind, code: image.code};
     element('delete-description').textContent = kind === 'originals'
       ? '刪除原相 ' + image.code + ' 後，相片亭將無法查找此原相。已生成的效果和列印工作會保留。'
-      : '刪除效果 ' + image.code + ' 後，仍有原相的賓客可以重新取得此效果。列印工作會保留。';
+      : '刪除效果 ' + image.code + ' 會一併刪除此編號的合成相片及列印紀錄（包括已列印）。原相會保留，可重新生成效果。';
     deleteDialog.returnValue = 'cancel';
     deleteDialog.showModal();
   });
@@ -403,6 +403,11 @@ deleteDialog.addEventListener('close', async () => {
   if (!selected || deleteDialog.returnValue !== 'delete') return;
   try {
     await request(selected.path, {method:'DELETE'});
+    if (selected.kind === 'effects') {
+      records = records.filter(order => order.code !== selected.code);
+      render();
+      void refresh(true);
+    }
     forgetImage(selected.key);
     imageRequests.delete(selected.key);
     const state = media[selected.kind];

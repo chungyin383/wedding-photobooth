@@ -168,10 +168,18 @@ test('originals and every completed effect are stored while only confirmed print
   assert.deepEqual(new Uint8Array(await (await asAdmin('/api/prints/B001')).arrayBuffer()), jpeg);
   assert.equal((await asAdmin('/api/media/effects/C001', {method:'DELETE'})).status, 204);
 
+  assert.equal((await confirm('A001', a.id)).status, 200);
   assert.equal((await asAdmin('/api/media/effects/A001', {method:'DELETE'})).status, 204);
+  assert.equal((await asAdmin('/api/prints/A001')).status, 404);
+  assert.deepEqual((await queue()).map(item => item.code), ['B001']);
   assert.equal((await confirm('A001', a.id)).status, 409);
   const replacement = await generate('A001');
   assert.notEqual(replacement.id, a.id);
+  ready();
+  assert.equal((await confirm('A001', replacement.id)).status, 200);
+  assert.equal((await asAdmin('/api/prints/A001')).status, 200);
+  assert.equal((await asAdmin('/api/media/effects/A001', {method:'DELETE'})).status, 204);
+  await generate('A001');
   assert.equal((await asAdmin('/api/media/originals/001', {method:'DELETE'})).status, 204);
   assert.equal((await asBooth('/api/uploads/001')).status, 404);
   assert.deepEqual(await list('originals'), []);
