@@ -178,13 +178,13 @@ function render() {
   ]);
 }
 
-async function refresh(manual = false) {
-  if (queueRequest && !manual) return;
+async function refresh({manual = false, restart = manual} = {}) {
+  if (queueRequest && !restart) return;
   if (manual) {
     refreshButton.disabled = true;
-    queueRequest?.abort();
     clearAdminCache();
   }
+  if (restart) queueRequest?.abort();
   const controller = new AbortController();
   queueRequest = controller;
   const version = refreshVersion;
@@ -214,7 +214,7 @@ search.addEventListener('input', () => {
   render();
 });
 sort.addEventListener('change', render);
-refreshButton.addEventListener('click', () => refresh(true));
+refreshButton.addEventListener('click', () => refresh({manual:true}));
 element('pending').addEventListener('click', () => {printed = false; render();});
 element('printed').addEventListener('click', () => {printed = true; render();});
 
@@ -403,17 +403,17 @@ deleteDialog.addEventListener('close', async () => {
   if (!selected || deleteDialog.returnValue !== 'delete') return;
   try {
     await request(selected.path, {method:'DELETE'});
-    if (selected.kind === 'effects') {
-      records = records.filter(order => order.code !== selected.code);
-      render();
-      void refresh(true);
-    }
     forgetImage(selected.key);
     imageRequests.delete(selected.key);
     const state = media[selected.kind];
     state.images = state.images?.filter(image => image.code !== selected.code) ?? [];
     state.error = '';
     state.notice = '已刪除 ' + selected.code + '。';
+    if (selected.kind === 'effects') {
+      records = records.filter(order => order.code !== selected.code);
+      render();
+      void refresh({restart:true});
+    }
   } catch (error) {
     media[selected.kind].notice = error.message;
   }
