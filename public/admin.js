@@ -1,6 +1,7 @@
 import {browserZipLimit, exportBytes, writePhotoZip} from './bulk-export.js';
 import {useLocalPrototype} from './config.js';
 import {element, effects, loadImage, request, requireRole, toJpeg} from './common.js';
+import {defaultPrintMargins, loadPrintMargins, printDownload, savePrintMargins} from './print-download.js';
 import {effectLetters} from './print-code.js';
 import {drawPrintPanel, panelHeight, printWidth} from './print-layout.js';
 
@@ -108,6 +109,38 @@ function downloadPhoto(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+const printMarginsDialog = element('print-margins-dialog');
+const printMarginsForm = element('print-margins-form');
+const printMarginsMessage = element('print-margins-message');
+
+function showPrintMargins(margins) {
+  for (const [side, value] of Object.entries(margins)) {
+    printMarginsForm.elements.namedItem(side).value = value;
+  }
+  printMarginsMessage.textContent = '';
+}
+
+element('open-print-margins').addEventListener('click', () => {
+  showPrintMargins(loadPrintMargins());
+  printMarginsDialog.showModal();
+});
+
+element('reset-print-margins').addEventListener('click', () => showPrintMargins(defaultPrintMargins));
+
+printMarginsForm.addEventListener('submit', event => {
+  if (event.submitter?.value === 'cancel') return;
+  event.preventDefault();
+  const margins = Object.fromEntries(Object.keys(defaultPrintMargins).map(side => [
+    side, printMarginsForm.elements.namedItem(side).valueAsNumber,
+  ]));
+  try {
+    savePrintMargins(margins);
+    printMarginsDialog.close();
+  } catch (error) {
+    printMarginsMessage.textContent = error.message;
+  }
+});
+
 function queueTime(order) {
   return order.queuedAt ?? order.uploadedAt;
 }
@@ -124,8 +157,11 @@ function row(order) {
   download.type = 'button';
   download.addEventListener('click', async () => {
     download.disabled = true;
+    message.textContent = '';
+    const margins = loadPrintMargins();
     try {
-      downloadPhoto(await imageBlob(path, key), order.code + '.jpg');
+      const blob = await imageBlob(path, key);
+      downloadPhoto(await printDownload(blob, margins), order.code + '.jpg');
     } catch (failure) {
       message.textContent = failure.message;
     } finally {

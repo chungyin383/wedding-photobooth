@@ -12,7 +12,7 @@ for (const route of pages) {
   writeFileSync('dist/site/' + file, body);
   assets[route] = {type: 'text/html; charset=utf-8', body: body.replaceAll('="./', '="/')};
 }
-for (const file of ['style.css', 'config.js', 'common.js', 'print-code.js', 'print-layout.js', 'guest-receipts.js', 'bulk-export.js', 'upload.js', 'booth.js', 'admin.js']) {
+for (const file of ['style.css', 'config.js', 'common.js', 'print-code.js', 'print-layout.js', 'print-download.js', 'guest-receipts.js', 'bulk-export.js', 'upload.js', 'booth.js', 'admin.js']) {
   assets['/' + file] = {type: file === 'style.css' ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', body: file === 'style.css' ? stylesheet : readFileSync('public/' + file, 'utf8')};
   copyFileSync('public/' + file, 'dist/site/' + file);
 }

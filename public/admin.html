@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f8f4ed">
 <title>列印隊列</title>
-<link rel="stylesheet" href="./style.css?v=3">
-<script type="module" src="./admin.js?v=2"></script>
+<link rel="stylesheet" href="./style.css?v=4">
+<script type="module" src="./admin.js?v=3"></script>
 </head>
 <body class="admin">
 <header class="masthead">
@@ -28,7 +28,10 @@
 
 <div class="queue-heading">
   <div><h1>列印隊列</h1><p class="intro">下載 JPEG，選擇「P 尺寸／明信片（100 × 148 毫米）」及「無邊框」，列印後更新狀態。</p></div>
-  <output class="count" id="pending-count" aria-label="待列印數量">—</output>
+  <div class="queue-heading-actions">
+    <output class="count" id="pending-count" aria-label="待列印數量">—</output>
+    <button class="secondary" id="open-print-margins" type="button">列印白邊</button>
+  </div>
 </div>
 <section aria-label="列印管理">
   <div class="toolbar">
@@ -52,6 +55,24 @@
 </section>
 </div>
 </div>
+<dialog id="print-margins-dialog" aria-labelledby="print-margins-title">
+  <h2 id="print-margins-title">列印白邊</h2>
+  <p class="hint">設定此瀏覽器從列印隊列下載的 JPEG（100 × 148 毫米）。每邊可填 0。相片等比例縮入留白範圍，實際印出的白邊視乎印表機的裁切。</p>
+  <form id="print-margins-form">
+    <div class="print-margins-fields">
+      <label>上（mm）<input name="top" type="number" min="0" max="147.9" step="0.1" required></label>
+      <label>下（mm）<input name="bottom" type="number" min="0" max="147.9" step="0.1" required></label>
+      <label>左（mm）<input name="left" type="number" min="0" max="99.9" step="0.1" required></label>
+      <label>右（mm）<input name="right" type="number" min="0" max="99.9" step="0.1" required></label>
+    </div>
+    <p id="print-margins-message" class="message" role="status"></p>
+    <div class="media-actions">
+      <button id="reset-print-margins" class="secondary" type="button">還原 5 mm</button>
+      <button class="secondary" value="cancel" formmethod="dialog" formnovalidate>取消</button>
+      <button class="primary" type="submit">儲存</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="media-dialog" aria-labelledby="media-title">
   <div class="media-heading">
     <h2 id="media-title">相片管理</h2>
