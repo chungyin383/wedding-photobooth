@@ -252,7 +252,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
         const code = "ABC"[args.p_effect - 1] + args.p_code;
         const existing = prints.get(code);
         if (!existing) {
-          prints.set(code, {code, effect: args.p_effect, snapshot_path: args.p_snapshot_path, uploaded_at: upload.uploaded_at, printed: false});
+          prints.set(code, {code, effect: args.p_effect, snapshot_path: args.p_snapshot_path, uploaded_at: upload.uploaded_at, created_at: new Date().toISOString(), printed: false});
           return response({found: true, inserted: true});
         }
         return response({found: true, inserted: false});
@@ -368,6 +368,7 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     assert.deepEqual(new Uint8Array(await managedEffect.arrayBuffer()), original);
     assert.deepEqual(await (await send("/api/prints", "admin")).json(), []);
 
+    uploads[0].uploaded_at = "2026-11-29T01:00:00.000Z";
     const confirmation = () => send("/api/prints/A001", "booth", {
       method: "POST",
       headers: {"Content-Type": "image/jpeg", "X-Generation-Id": ready.id},
@@ -376,7 +377,10 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     const [queued, duplicate] = await Promise.all([confirmation(), confirmation()]);
     assert.equal(queued.status, 200);
     assert.equal(duplicate.status, 200);
-    assert.deepEqual(await (await send("/api/prints", "admin")).json().then((items) => items.map((item) => item.code)), ["A001"]);
+    const queue = await (await send("/api/prints", "admin")).json();
+    assert.deepEqual(queue.map((item) => item.code), ["A001"]);
+    assert.equal(queue[0].queuedAt, prints.get("A001").created_at);
+    assert.ok(Date.parse(queue[0].queuedAt) > Date.parse(queue[0].uploadedAt));
     assert.equal(files.size, 3);
 
     const download = await send("/api/prints/A001?download=1", "admin");

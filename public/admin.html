@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f8f4ed">
 <title>列印隊列</title>
-<link rel="stylesheet" href="./style.css?v=2">
-<script type="module" src="./admin.js"></script>
+<link rel="stylesheet" href="./style.css?v=3">
+<script type="module" src="./admin.js?v=2"></script>
 </head>
 <body class="admin">
 <header class="masthead">
@@ -37,12 +37,16 @@
       <button type="button" id="printed" aria-pressed="false">已列印</button>
     </div>
     <label class="search-label"><span class="sr-only">搜尋編號</span><input id="search" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="4" placeholder="搜尋編號（如 A002 或 002）"></label>
-    <label class="sort-label"><span class="sr-only">排序</span><select id="sort"><option value="new">上載時間（最新）</option><option value="old">上載時間（最早）</option><option value="code">列印編號（升序）</option></select></label>
     <button type="button" class="secondary" id="refresh">更新</button>
   </div>
   <p id="queue-message" class="message" role="status"></p>
   <div class="card queue">
-    <div class="queue-row table-head" aria-hidden="true"><span>相片</span><span>列印編號</span><span>上載時間</span><span>操作</span></div>
+    <div class="queue-row table-head">
+      <span>相片</span>
+      <button type="button" class="queue-sort" id="sort-code"><span>列印編號</span><span class="sort-arrow" aria-hidden="true"></span></button>
+      <button type="button" class="queue-sort" id="sort-time"><span>加入隊列時間</span><span class="sort-arrow" aria-hidden="true"></span></button>
+      <span class="actions-heading">操作</span>
+    </div>
     <div id="orders"><p class="empty">載入中⋯</p></div>
   </div>
 </section>

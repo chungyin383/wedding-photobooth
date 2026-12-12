@@ -7,7 +7,7 @@ import {drawPrintPanel, panelHeight, printWidth} from './print-layout.js';
 await requireRole('admin');
 
 const search = element('search');
-const sort = element('sort');
+const sortButtons = {code:element('sort-code'), time:element('sort-time')};
 const orders = element('orders');
 const message = element('queue-message');
 const refreshButton = element('refresh');
@@ -16,6 +16,8 @@ const timeFormatter = new Intl.DateTimeFormat('zh-HK', {
   timeZone:'Asia/Hong_Kong', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
 });
 let records = [];
+let sortColumn = 'time';
+let sortDirection = 'desc';
 let printed = false;
 let loaded = false;
 let refreshVersion = 0;
@@ -106,14 +108,18 @@ function downloadPhoto(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+function queueTime(order) {
+  return order.queuedAt ?? order.uploadedAt;
+}
+
 function row(order) {
   const path = '/api/prints/' + order.code;
   const key = path + '#' + (order.id ?? order.uploadedAt);
   const thumbnail = photoPreview(path, key, '列印相片 ' + order.code, 'order-thumb');
   const caption = create('div', '');
   caption.append(create('strong', 'order-code', order.code), create('span', 'order-effect', order.effectName ?? effects[order.effect]));
-  const minutes = create('time', 'order-time', timeFormatter.format(new Date(order.uploadedAt)));
-  minutes.dateTime = order.uploadedAt;
+  const minutes = create('time', 'order-time', timeFormatter.format(new Date(queueTime(order))));
+  minutes.dateTime = queueTime(order);
   const download = create('button', 'download', '下載 JPEG');
   download.type = 'button';
   download.addEventListener('click', async () => {
@@ -166,9 +172,10 @@ function render() {
     const photoCode = order.code.slice(1);
     return order.code.startsWith(query) || photoCode.startsWith(query) || (order.effect !== 4 && photoCode + order.effect === query);
   });
-  if (sort.value === 'code') matching.sort((a, b) => a.code.localeCompare(b.code));
-  if (sort.value === 'old') matching.sort((a, b) => a.uploadedAt.localeCompare(b.uploadedAt) || a.code.localeCompare(b.code));
-  if (sort.value === 'new') matching.sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt) || a.code.localeCompare(b.code));
+  const direction = sortDirection === 'asc' ? 1 : -1;
+  matching.sort((a, b) => sortColumn === 'code'
+    ? direction * a.code.localeCompare(b.code)
+    : direction * (Date.parse(queueTime(a)) - Date.parse(queueTime(b))) || a.code.localeCompare(b.code));
   const emptyMessage = query ? '找不到符合條件的編號。' : printed ? '目前沒有已列印的相片。' : '目前沒有待列印的相片。';
   const signature = matching.length ? JSON.stringify(matching) : emptyMessage;
   if (orders.dataset.signature === signature) return;
@@ -213,7 +220,30 @@ search.addEventListener('input', () => {
   search.value = search.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
   render();
 });
-sort.addEventListener('change', render);
+function updateSortButtons() {
+  for (const [column, button] of Object.entries(sortButtons)) {
+    const label = button.firstElementChild.textContent;
+    if (column === sortColumn) {
+      button.dataset.direction = sortDirection;
+      button.setAttribute('aria-label', label + (sortDirection === 'asc' ? '，目前升序，按此改為降序' : '，目前降序，按此改為升序'));
+    } else {
+      delete button.dataset.direction;
+      button.setAttribute('aria-label', '按' + label + '排序');
+    }
+  }
+}
+
+for (const [column, button] of Object.entries(sortButtons)) {
+  button.addEventListener('click', () => {
+    sortDirection = column === sortColumn
+      ? (sortDirection === 'asc' ? 'desc' : 'asc')
+      : (column === 'code' ? 'asc' : 'desc');
+    sortColumn = column;
+    updateSortButtons();
+    render();
+  });
+}
+updateSortButtons();
 refreshButton.addEventListener('click', () => refresh({manual:true}));
 element('pending').addEventListener('click', () => {printed = false; render();});
 element('printed').addEventListener('click', () => {printed = true; render();});

@@ -194,12 +194,12 @@ async function api(request, env, url) {
       ).bind(id, effect, generationId, Date.now()).first();
       if (!eligible) return error('此效果尚未完成或已移除，請返回選擇效果。', 409);
       const inserted = await storePhoto(env, bytes, (key) => db.prepare(
-        `INSERT INTO prints (upload_id, effect, photo_key)
-         SELECT ?, ?, ? WHERE EXISTS (
+        `INSERT INTO prints (upload_id, effect, photo_key, queued_at)
+         SELECT ?, ?, ?, ? WHERE EXISTS (
            SELECT 1 FROM generations JOIN uploads ON uploads.id = generations.upload_id
            WHERE upload_id = ? AND effect = ? AND generations.photo_key = ? AND ready_at <= ? AND uploads.deleted = 0
          ) ON CONFLICT (upload_id, effect) DO NOTHING RETURNING effect`
-      ).bind(id, effect, key, id, effect, generationId, Date.now()).first());
+      ).bind(id, effect, key, new Date().toISOString(), id, effect, generationId, Date.now()).first());
       const queued = inserted ?? await db.prepare('SELECT effect FROM prints WHERE upload_id = ? AND effect = ?').bind(id, effect).first();
       if (!queued) return error('此效果已移除，請返回選擇效果。', 409);
       return json({code});
@@ -220,9 +220,9 @@ async function api(request, env, url) {
   if (method === 'GET' && path === '/api/prints') {
     if (!await hasSession(request, env, 'admin')) return loginRequired();
     const {results} = await db.prepare(
-      'SELECT upload_id, effect, uploaded_at, printed, prints.photo_key FROM prints JOIN uploads ON uploads.id = prints.upload_id ORDER BY uploaded_at DESC, upload_id DESC, effect ASC'
+      'SELECT upload_id, effect, uploaded_at, COALESCE(queued_at, uploaded_at) AS queue_time, printed, prints.photo_key FROM prints JOIN uploads ON uploads.id = prints.upload_id ORDER BY queue_time DESC, upload_id DESC, effect ASC'
     ).all();
-    return json(results.map(row => ({id: row.photo_key, code: formatPrintCode(codeOf(row.upload_id), row.effect), effect: row.effect, uploadedAt: row.uploaded_at, printed: Boolean(row.printed)})));
+    return json(results.map(row => ({id: row.photo_key, code: formatPrintCode(codeOf(row.upload_id), row.effect), effect: row.effect, uploadedAt: row.uploaded_at, queuedAt: row.queue_time, printed: Boolean(row.printed)})));
   }
   return error('找不到此頁面。', 404);
 }

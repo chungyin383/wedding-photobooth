@@ -706,13 +706,13 @@ async function printQueue(request, env) {
   const rows = [];
   let after = "";
   while (true) {
-    const page = await rest(env, "photobooth_prints?select=id,code,effect,uploaded_at,printed&order=code.asc&limit=500" + after);
+    const page = await rest(env, "photobooth_prints?select=id,code,effect,uploaded_at,created_at,printed&order=code.asc&limit=500" + after);
     if (!page?.length) break;
     rows.push(...page);
     if (page.length < 500) break;
     after = "&code=gt." + page.at(-1).code;
   }
-  rows.sort((a, b) => Date.parse(b.uploaded_at) - Date.parse(a.uploaded_at) || a.code.localeCompare(b.code));
+  rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || a.code.localeCompare(b.code));
   const names = rows.length ? new Map((await effectSettings(env)).map(item => [item.effect, item.name])) : new Map();
   return json(rows.map((row) => ({
     id: row.id,
@@ -720,6 +720,7 @@ async function printQueue(request, env) {
     effect: row.effect,
     effectName: row.effect === directEffect ? "直接列印" : names.get(row.effect),
     uploadedAt: row.uploaded_at,
+    queuedAt: row.created_at,
     printed: row.printed,
   })));
 }

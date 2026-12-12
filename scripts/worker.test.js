@@ -76,7 +76,7 @@ test('shared password with independent role sessions and server-side permissions
   const booth = await loginCookie(send, 'booth', env.PASSWORD);
   const staff = await loginCookie(send, 'admin', env.PASSWORD);
   assert.match(await (await send('/booth', {headers: {Cookie: booth}})).text(), /src="\/booth.js"/);
-  assert.match(await (await send('/admin', {headers: {Cookie: staff}})).text(), /src="\/admin.js"/);
+  assert.match(await (await send('/admin', {headers: {Cookie: staff}})).text(), /src="\/admin\.js\?v=\d+"/);
   assert.match(await (await send('/admin', {headers: {Cookie: booth}})).text(), /type="password"/);
   assert.match(await (await send('/booth', {headers: {Cookie: staff}})).text(), /type="password"/);
   assert.equal((await signIn(send, 'admin', 'incorrect-password')).status, 401);
@@ -142,10 +142,13 @@ test('originals and every completed effect are stored while only confirmed print
   assert.equal((await asBooth('/api/generations/A001?image=' + a.id)).status, 200);
   assert.deepEqual(await queue(), []);
   assert.deepEqual((await list('effects')).map(item => item.code).sort(), ['A001','B001']);
+  env.DB.prepare("UPDATE uploads SET uploaded_at = '2026-11-29T01:00:00.000Z' WHERE id = 1").all();
   const [first, second] = await Promise.all([confirm('B001', b.id), confirm('B001', b.id)]);
   assert.equal(first.status, 200);
   assert.equal(second.status, 200);
-  assert.deepEqual((await queue()).map(item => item.code), ['B001']);
+  const queued = await queue();
+  assert.deepEqual(queued.map(item => item.code), ['B001']);
+  assert.ok(Date.parse(queued[0].queuedAt) > Date.parse(queued[0].uploadedAt));
   const download = await asAdmin('/api/prints/B001?download=1');
   assert.equal(download.headers.get('Content-Disposition'), 'attachment; filename="B001.jpg"');
   assert.deepEqual(new Uint8Array(await download.arrayBuffer()), jpeg);
