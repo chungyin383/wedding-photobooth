@@ -3,6 +3,7 @@ import { editPhoto, imageModels, imageQualities, OpenAIImageError } from "./open
 const bucket = "photobooth-private";
 const maxBytes = 4 * 1024 * 1024;
 const sessionSeconds = 18 * 60 * 60;
+const photoShareSeconds = 15 * 60;
 const encoder = new TextEncoder();
 const generationStaleMs = 150_000;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -104,6 +105,36 @@ export async function verifyRoleToken(env, token, role, now = Date.now()) {
   } catch {
     return false;
   }
+}
+
+async function photoShareToken(env, code, generationId) {
+  const expires = Math.floor(Date.now() / 1000) + photoShareSeconds;
+  const claims = `${code}.${generationId}.${expires}`;
+  const key = await authKey(env.SESSION_SECRET, "guest-download", env.PASSWORD);
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(claims));
+  return `${claims}.${base64Url(new Uint8Array(signature))}`;
+}
+
+async function sharedPhoto(env, url, token) {
+  const expired = () => error("下載連結已失效，請在相片亭重新掃描 QR Code。", 404);
+  const match = /^([A-WYZ]\d{3})\.([0-9a-f-]{36})\.(\d{10})\.([A-Za-z0-9_-]{43})$/.exec(token);
+  const panel = url.searchParams.get("panel");
+  if (!env.SESSION_SECRET || !env.PASSWORD || !match || !uuid.test(match[2]) ||
+      !["original", "effect"].includes(panel) || Number(match[3]) <= Math.floor(Date.now() / 1000)) {
+    return expired();
+  }
+  const [, code, generationId, expires, signature] = match;
+  const key = await authKey(env.SESSION_SECRET, "guest-download", env.PASSWORD);
+  if (!await crypto.subtle.verify("HMAC", key, decodeBase64Url(signature), encoder.encode(`${code}.${generationId}.${expires}`))) {
+    return expired();
+  }
+  const order = generationCode(code);
+  if (!order) return expired();
+  const rows = await rest(env, `photobooth_generations?select=storage_path,photobooth_uploads!photobooth_generations_upload_id_fkey!inner(storage_path)&id=eq.${generationId}&upload_code=eq.${order.photoCode}&effect=eq.${order.effect}&status=eq.ready&photobooth_uploads.deleted_at=is.null&limit=1`);
+  const generation = rows?.[0];
+  if (!generation) return expired();
+  const path = panel === "original" ? generation.photobooth_uploads.storage_path : generation.storage_path;
+  return jpegResponse(await readPhoto(env, path));
 }
 
 function isAllowedOrigin(origin, configured) {
@@ -265,11 +296,11 @@ async function removePhotos(env, paths) {
   if (!response.ok) throw new Error(`Storage returned ${response.status}`);
 }
 
-async function signPhoto(env, path, expiresIn) {
+async function readPhoto(env, path) {
   const response = await fetch(new URL(`/storage/v1/object/sign/${bucket}/${encodeURIComponent(path)}`, env.SUPABASE_URL), {
     method: "POST",
     headers: serviceHeaders(env, {"Content-Type": "application/json"}),
-    body: JSON.stringify({expiresIn}),
+    body: JSON.stringify({expiresIn: 60}),
   });
   if (!response.ok) throw new ApiError("找不到此相片。", 404);
   const signed = await response.json();
@@ -280,11 +311,7 @@ async function signPhoto(env, path, expiresIn) {
   if (imageURL.origin !== projectURL.origin || !imageURL.pathname.startsWith("/storage/v1/object/sign/")) {
     throw new ApiError("暫時未能完成，請再試一次。", 502);
   }
-  return imageURL;
-}
-
-async function readPhoto(env, path) {
-  const image = await fetch(await signPhoto(env, path, 60));
+  const image = await fetch(imageURL);
   if (!image.ok) throw new ApiError("找不到此相片。", 404);
   return new Uint8Array(await image.arrayBuffer());
 }
@@ -559,14 +586,16 @@ async function generation(request, env, url, order, defer) {
     }
   }
 
-  if (url.searchParams.has("image")) {
+  const sharing = url.searchParams.has("share");
+  if (sharing || url.searchParams.has("image")) {
     if (request.method !== "GET" || current.status !== "ready" ||
         new Date(current.ready_at).getTime() > Date.now()) {
       return error("相片仍在生成中。", 409);
     }
-    if (url.searchParams.get("image") !== current.id) {
+    if (url.searchParams.get(sharing ? "share" : "image") !== current.id) {
       return error("此效果已更新，請重新選擇效果。", 409);
     }
+    if (sharing) return json({token: await photoShareToken(env, code, current.id)});
     return jpegResponse(await readPhoto(env, current.storage_path));
   }
   if (useOpenAI && current.status === "working") {
@@ -657,17 +686,11 @@ async function exportPhoto(env, kind, id) {
   return jpegResponse(await readPhoto(env, rows[0][column]));
 }
 
-async function uploadImage(request, env, url, code) {
+async function uploadImage(request, env, code) {
   if (!await requireRole(request, env, "booth")) return loginRequired();
   const rows = await rest(env, `photobooth_uploads?select=storage_path&code=eq.${code}&deleted_at=is.null&limit=1`);
   if (!rows?.length) return error("找不到此相片。", 404);
-  const path = rows[0].storage_path;
-  if (url.searchParams.get("share") === "1") {
-    const downloadURL = await signPhoto(env, path, 15 * 60);
-    downloadURL.searchParams.set("download", `Helena-and-Pingu-${code}.jpg`);
-    return json({url: downloadURL.href});
-  }
-  return jpegResponse(await readPhoto(env, path));
+  return jpegResponse(await readPhoto(env, rows[0].storage_path));
 }
 
 async function confirmPrint(request, env, order) {
@@ -820,6 +843,9 @@ async function photoManagement(request, env, url) {
 
 async function api(request, env, url, path, waitUntil) {
   const method = request.method;
+  if (method === "GET" && path.startsWith("/api/shared-photo/")) {
+    return sharedPhoto(env, url, path.slice("/api/shared-photo/".length));
+  }
   if (path === "/api/login" && method === "POST") return login(request, env);
   if (path === "/api/admin/reset" && method === "POST") return resetPhotobooth(request, env);
   if (path === "/api/upload-state" && method === "GET") return json(await rpc(env, "photobooth_upload_state", {}));
@@ -858,7 +884,7 @@ async function api(request, env, url, path, waitUntil) {
   }
   if (method === "POST" && path === "/api/uploads") return withPhotoWrite(env, () => upload(request, env));
   const originalMatch = /^\/api\/uploads\/(\d{3})$/.exec(path);
-  if (method === "GET" && originalMatch) return uploadImage(request, env, url, originalMatch[1]);
+  if (method === "GET" && originalMatch) return uploadImage(request, env, originalMatch[1]);
   if (method === "GET" && path === "/api/prints") return printQueue(request, env);
   const printPath = path.startsWith("/api/prints/") ? path.slice("/api/prints/".length) : "";
   const order = generationCode(printPath);

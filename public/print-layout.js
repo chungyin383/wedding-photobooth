@@ -1,3 +1,5 @@
+import {toJpeg} from './common.js';
+
 // Canon SELPHY postcard print. Each panel fills exactly half of the JPEG.
 export const printWidth = 1181;
 export const panelHeight = 874;
@@ -19,4 +21,14 @@ export function coverCrop(sourceWidth, sourceHeight) {
 export function drawPrintPanel(context, image, top) {
   const {x, y, width, height} = coverCrop(image.naturalWidth, image.naturalHeight);
   context.drawImage(image, x, y, width, height, 0, top, printWidth, panelHeight);
+}
+
+export function composePrint(original, effect) {
+  const canvas = document.createElement('canvas');
+  canvas.width = printWidth;
+  canvas.height = printHeight;
+  const context = canvas.getContext('2d', {alpha:false});
+  drawPrintPanel(context, original, 0);
+  drawPrintPanel(context, effect, panelHeight);
+  return toJpeg(canvas);
 }

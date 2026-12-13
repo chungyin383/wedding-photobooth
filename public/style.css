@@ -71,6 +71,9 @@ legend{margin-bottom:9px;padding:0}
 .guest-download a{display:inline-block;max-width:100%}
 .guest-download img{display:block;max-width:100%;height:auto;image-rendering:pixelated}
 .guest-download .message:empty{display:none}
+.guest-photo img{display:block;width:100%;height:auto;margin-top:16px;border-radius:8px}
+.guest-photo .download{background:var(--accent);color:#fff}
+.guest-photo .download:hover{background:var(--accent-dark)}
 .queue-heading,.toolbar{display:flex;gap:10px;align-items:center}
 .queue-heading{justify-content:space-between;align-items:flex-start}
 .count{background:var(--rose);color:var(--accent);padding:11px 15px;border-radius:10px;font-weight:700;white-space:nowrap}

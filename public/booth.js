@@ -1,8 +1,8 @@
 import {useLocalPrototype} from './config.js';
 import qrCode from './qrcode.js';
-import {element, effects, loadImage, request, requireRole, toJpeg} from './common.js';
+import {element, effects, loadImage, request, requireRole} from './common.js';
 import {effectLetters, formatPrintCode} from './print-code.js';
-import {drawPrintPanel, panelHeight, printHeight, printWidth} from './print-layout.js';
+import {composePrint, drawPrintPanel, panelHeight, printHeight, printWidth} from './print-layout.js?v=2';
 
 await requireRole('booth');
 
@@ -72,13 +72,17 @@ async function showDownloadQr() {
   retryDownload.hidden = true;
   downloadStatus.textContent = '正在準備 QR Code…';
   try {
-    const {url} = await (await request('/api/uploads/' + code + '?share=1')).json();
+    const path = '/api/generations/' + printCode + '?share=' + encodeURIComponent(generationId);
+    const {token} = await (await request(path)).json();
+    const url = new URL(location.href);
+    url.search = '';
+    url.hash = 'download=' + token;
     if (attempt !== previewRequest || element('preview').hidden) return;
     const qr = qrCode(0, 'M');
-    qr.addData(url);
+    qr.addData(url.href);
     qr.make();
     downloadQr.src = qr.createDataURL(3, 12);
-    downloadLink.href = url;
+    downloadLink.href = url.href;
     downloadLink.hidden = false;
     downloadStatus.textContent = '';
   } catch {
@@ -227,13 +231,7 @@ generate.addEventListener('click', async () => {
     try {
       const generated = await loadImage(imageUrl);
       if (attempt !== previewRequest) return;
-      const canvas = document.createElement('canvas');
-      canvas.width = printWidth;
-      canvas.height = printHeight;
-      const context = canvas.getContext('2d', {alpha:false});
-      drawPrintPanel(context, original, 0);
-      drawPrintPanel(context, generated, panelHeight);
-      nextJpeg = await toJpeg(canvas);
+      nextJpeg = await composePrint(original, generated);
     } finally {
       URL.revokeObjectURL(imageUrl);
     }

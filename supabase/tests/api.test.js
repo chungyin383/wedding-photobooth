@@ -147,12 +147,10 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     if (url.pathname.startsWith("/storage/v1/object/sign/photobooth-private/") && options.method === "POST") {
       const path = decodeURIComponent(url.pathname.split("/").at(-1));
       if (!files.has(path)) return response({message: "not found"}, 404);
-      const {expiresIn} = JSON.parse(options.body);
-      assert.ok([60, 900].includes(expiresIn));
-      return response({signedURL: `/object/sign/photobooth-private/${path}?token=${expiresIn}`});
+      return response({signedURL: `/object/sign/photobooth-private/${path}?token=test-token`});
     }
     if (url.pathname.startsWith("/storage/v1/object/sign/photobooth-private/") && options.method !== "POST") {
-      assert.equal(url.searchParams.get("token"), url.searchParams.has("download") ? "900" : "60");
+      assert.equal(url.searchParams.get("token"), "test-token");
       const path = decodeURIComponent(url.pathname.split("/").at(-1));
       return files.has(path) ? new Response(files.get(path)) : response({message: "not found"}, 404);
     }
@@ -297,6 +295,16 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
         Object.assign(item, JSON.parse(options.body));
         return response([item]);
       }
+      if (table === "photobooth_generations" && url.searchParams.has("photobooth_uploads.deleted_at")) {
+        assert.match(url.searchParams.get("select"), /!photobooth_generations_upload_id_fkey!inner/);
+        const uploadCode = url.searchParams.get("upload_code").slice(3);
+        const effect = Number(url.searchParams.get("effect").slice(3));
+        const id = url.searchParams.get("id").slice(3);
+        const item = generations.get(keyOf(uploadCode, effect));
+        const upload = uploads.find(item => item.code === uploadCode && !item.deleted_at);
+        return response(item?.id === id && item.status === "ready" && upload
+          ? [{storage_path: item.storage_path, photobooth_uploads: {storage_path: upload.storage_path}}] : []);
+      }
       const code = url.searchParams.get("code")?.replace(/^eq\./, "");
       const rows = table === "photobooth_uploads"
         ? uploads.filter((item) => !code || item.code === code).filter((item) => url.searchParams.get("deleted_at") !== "is.null" || !item.deleted_at)
@@ -366,18 +374,31 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
       await (await send("/api/media/effects", "admin")).json().then((items) => items.map((item) => [item.code, item.ready])),
       [["A001", true]],
     );
-    const sharePath = "/api/uploads/001?share=1";
+    const sharePath = `/api/generations/A001?share=${ready.id}`;
     assert.equal((await send(sharePath, null)).status, 401);
     assert.equal((await send(sharePath, "admin")).status, 401);
-    assert.equal((await send("/api/uploads/999?share=1", "booth")).status, 404);
+    assert.equal((await send("/api/generations/A001?share=wrong-id", "booth")).status, 409);
     const share = await send(sharePath, "booth");
     assert.equal(share.status, 200);
     assert.equal(share.headers.get("Cache-Control"), "no-store");
-    const downloadUrl = new URL((await share.json()).url);
-    assert.equal(downloadUrl.origin, env.SUPABASE_URL);
-    assert.equal(downloadUrl.searchParams.get("download"), "Helena-and-Pingu-001.jpg");
-    const guestPhoto = await fetch(downloadUrl);
-    assert.deepEqual(new Uint8Array(await guestPhoto.arrayBuffer()), original);
+    const {token} = await share.json();
+    assert.equal(token.split(".")[0], "A001");
+    assert.ok(Number(token.split(".")[2]) - Math.floor(Date.now() / 1000) <= 900);
+    const sharedPath = `/api/shared-photo/${token}`;
+    for (const panel of ["original", "effect"]) {
+      const guestPhoto = await send(sharedPath + "?panel=" + panel, null);
+      assert.equal(guestPhoto.status, 200);
+      assert.deepEqual(new Uint8Array(await guestPhoto.arrayBuffer()), original);
+    }
+    assert.equal((await send(sharedPath + "?panel=print", null)).status, 404);
+    assert.equal((await send(sharedPath.replace("A001.", "B001.") + "?panel=effect", null)).status, 404);
+    const now = Date.now;
+    try {
+      Date.now = () => now() + 901_000;
+      assert.equal((await send(sharedPath + "?panel=original", null)).status, 404);
+    } finally {
+      Date.now = now;
+    }
 
     const managedEffect = await send("/api/media/effects/A001", "admin");
     assert.deepEqual(new Uint8Array(await managedEffect.arrayBuffer()), original);

@@ -13,7 +13,7 @@ test('Pages build uses relative assets and contains no server bundle', async () 
     } else {
       assert.match(html, /href="\.\/style\.css\?v=\d+"/);
     }
-    const script = new RegExp('src="\\./' + page + '\\.js\\?v=\\d+"');
+    const script = new RegExp('src="\\./' + (page === 'booth' ? 'booth-entry' : page) + '\\.js\\?v=\\d+"');
     assert.match(html, script);
     assert.doesNotMatch(html, /(?:src|href)="\//);
     if (page !== 'upload') assert.match(html, /<main[^>]* hidden>/);
