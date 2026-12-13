@@ -16,6 +16,9 @@ for (const file of ['style.css', 'config.js', 'common.js', 'print-code.js', 'pri
   assets['/' + file] = {type: file === 'style.css' ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8', body: file === 'style.css' ? stylesheet : readFileSync('public/' + file, 'utf8')};
   copyFileSync('public/' + file, 'dist/site/' + file);
 }
+const qrModule = 'node_modules/qrcode-generator/dist/qrcode.mjs';
+assets['/qrcode.js'] = {type: 'text/javascript; charset=utf-8', body: readFileSync(qrModule, 'utf8')};
+copyFileSync(qrModule, 'dist/site/qrcode.js');
 const masthead = 'wedding-masthead.webp';
 const mastheadPath = 'public/' + masthead;
 assets['/' + masthead] = {type: 'image/webp', base64: readFileSync(mastheadPath).toString('base64')};

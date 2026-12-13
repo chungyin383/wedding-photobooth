@@ -147,10 +147,12 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
     if (url.pathname.startsWith("/storage/v1/object/sign/photobooth-private/") && options.method === "POST") {
       const path = decodeURIComponent(url.pathname.split("/").at(-1));
       if (!files.has(path)) return response({message: "not found"}, 404);
-      return response({signedURL: `/object/sign/photobooth-private/${path}?token=test-token`});
+      const {expiresIn} = JSON.parse(options.body);
+      assert.ok([60, 900].includes(expiresIn));
+      return response({signedURL: `/object/sign/photobooth-private/${path}?token=${expiresIn}`});
     }
     if (url.pathname.startsWith("/storage/v1/object/sign/photobooth-private/") && options.method !== "POST") {
-      assert.equal(url.searchParams.get("token"), "test-token");
+      assert.equal(url.searchParams.get("token"), url.searchParams.has("download") ? "900" : "60");
       const path = decodeURIComponent(url.pathname.split("/").at(-1));
       return files.has(path) ? new Response(files.get(path)) : response({message: "not found"}, 404);
     }
@@ -364,6 +366,19 @@ test("mock and OpenAI generations, manual effects, and confirmed snapshots", asy
       await (await send("/api/media/effects", "admin")).json().then((items) => items.map((item) => [item.code, item.ready])),
       [["A001", true]],
     );
+    const sharePath = "/api/uploads/001?share=1";
+    assert.equal((await send(sharePath, null)).status, 401);
+    assert.equal((await send(sharePath, "admin")).status, 401);
+    assert.equal((await send("/api/uploads/999?share=1", "booth")).status, 404);
+    const share = await send(sharePath, "booth");
+    assert.equal(share.status, 200);
+    assert.equal(share.headers.get("Cache-Control"), "no-store");
+    const downloadUrl = new URL((await share.json()).url);
+    assert.equal(downloadUrl.origin, env.SUPABASE_URL);
+    assert.equal(downloadUrl.searchParams.get("download"), "Helena-and-Pingu-001.jpg");
+    const guestPhoto = await fetch(downloadUrl);
+    assert.deepEqual(new Uint8Array(await guestPhoto.arrayBuffer()), original);
+
     const managedEffect = await send("/api/media/effects/A001", "admin");
     assert.deepEqual(new Uint8Array(await managedEffect.arrayBuffer()), original);
     assert.deepEqual(await (await send("/api/prints", "admin")).json(), []);

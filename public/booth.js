@@ -1,4 +1,5 @@
 import {useLocalPrototype} from './config.js';
+import qrCode from './qrcode.js';
 import {element, effects, loadImage, request, requireRole, toJpeg} from './common.js';
 import {effectLetters, formatPrintCode} from './print-code.js';
 import {drawPrintPanel, panelHeight, printHeight, printWidth} from './print-layout.js';
@@ -19,6 +20,11 @@ livePreview.height = printHeight;
 const liveContext = livePreview.getContext('2d', {alpha:false});
 const styleMessage = element('style-message');
 const printMessage = element('print-message');
+const downloadPanel = element('guest-download');
+const downloadLink = element('download-link');
+const downloadQr = element('download-qr');
+const downloadStatus = element('download-status');
+const retryDownload = element('retry-download');
 let code, originalUrl, previewUrl, printCode, generationId, jpeg;
 let previewRequest = 0;
 let generationRequest;
@@ -27,6 +33,11 @@ let sentTimer;
 function show(id) {
   for (const section of ['lookup', 'styles', 'generating', 'preview', 'sent']) {
     element(section).hidden = section !== id;
+  }
+  if (id !== 'preview') {
+    downloadLink.hidden = true;
+    downloadLink.removeAttribute('href');
+    downloadQr.removeAttribute('src');
   }
   window.scrollTo(0, 0);
 }
@@ -52,6 +63,29 @@ function reset() {
   element('lookup-message').textContent = '';
   show('lookup');
   input.focus();
+}
+
+async function showDownloadQr() {
+  const attempt = previewRequest;
+  downloadPanel.hidden = false;
+  downloadLink.hidden = true;
+  retryDownload.hidden = true;
+  downloadStatus.textContent = '正在準備 QR Code…';
+  try {
+    const {url} = await (await request('/api/uploads/' + code + '?share=1')).json();
+    if (attempt !== previewRequest || element('preview').hidden) return;
+    const qr = qrCode(0, 'M');
+    qr.addData(url);
+    qr.make();
+    downloadQr.src = qr.createDataURL(3, 12);
+    downloadLink.href = url;
+    downloadLink.hidden = false;
+    downloadStatus.textContent = '';
+  } catch {
+    if (attempt !== previewRequest || element('preview').hidden) return;
+    downloadStatus.textContent = '未能取得下載連結，請重試。';
+    retryDownload.hidden = false;
+  }
 }
 
 async function loadEffects() {
@@ -210,10 +244,10 @@ generate.addEventListener('click', async () => {
     composite.src = previewUrl;
     printCode = wanted;
     generationId = result.id;
-    element('preview-code').value = printCode;
     printMessage.textContent = '';
     stopWaiting();
     show('preview');
+    if (!useLocalPrototype) void showDownloadQr();
   } catch (error) {
     if (attempt !== previewRequest) return;
     stopWaiting();
@@ -246,13 +280,14 @@ confirm.addEventListener('click', async () => {
     sentTimer = setTimeout(reset, 150_000);
     element('restart').focus();
   } catch (error) {
-    printMessage.textContent = error.message + ' 如需要協助，請向工作人員出示列印編號 ' + printCode + '。';
+    printMessage.textContent = error.message + ' 如需要協助，請聯絡兄弟。';
   } finally {
     confirm.disabled = change.disabled = false;
-    confirm.textContent = '確認列印';
+    confirm.textContent = '確定列印';
   }
 });
 
+retryDownload.addEventListener('click', showDownloadQr);
 element('effect-options').addEventListener('change', stopWaiting);
 change.addEventListener('click', () => show('styles'));
 element('leave-generation').addEventListener('click', () => {

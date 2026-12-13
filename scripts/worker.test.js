@@ -75,7 +75,7 @@ test('shared password with independent role sessions and server-side permissions
   }
   const booth = await loginCookie(send, 'booth', env.PASSWORD);
   const staff = await loginCookie(send, 'admin', env.PASSWORD);
-  assert.match(await (await send('/booth', {headers: {Cookie: booth}})).text(), /src="\/booth.js"/);
+  assert.match(await (await send('/booth', {headers: {Cookie: booth}})).text(), /src="\/booth\.js\?v=\d+"/);
   assert.match(await (await send('/admin', {headers: {Cookie: staff}})).text(), /src="\/admin\.js\?v=\d+"/);
   assert.match(await (await send('/admin', {headers: {Cookie: booth}})).text(), /type="password"/);
   assert.match(await (await send('/booth', {headers: {Cookie: staff}})).text(), /type="password"/);

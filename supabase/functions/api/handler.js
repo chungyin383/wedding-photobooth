@@ -265,11 +265,11 @@ async function removePhotos(env, paths) {
   if (!response.ok) throw new Error(`Storage returned ${response.status}`);
 }
 
-async function readPhoto(env, path) {
+async function signPhoto(env, path, expiresIn) {
   const response = await fetch(new URL(`/storage/v1/object/sign/${bucket}/${encodeURIComponent(path)}`, env.SUPABASE_URL), {
     method: "POST",
     headers: serviceHeaders(env, {"Content-Type": "application/json"}),
-    body: JSON.stringify({expiresIn: 60}),
+    body: JSON.stringify({expiresIn}),
   });
   if (!response.ok) throw new ApiError("找不到此相片。", 404);
   const signed = await response.json();
@@ -280,7 +280,11 @@ async function readPhoto(env, path) {
   if (imageURL.origin !== projectURL.origin || !imageURL.pathname.startsWith("/storage/v1/object/sign/")) {
     throw new ApiError("暫時未能完成，請再試一次。", 502);
   }
-  const image = await fetch(imageURL);
+  return imageURL;
+}
+
+async function readPhoto(env, path) {
+  const image = await fetch(await signPhoto(env, path, 60));
   if (!image.ok) throw new ApiError("找不到此相片。", 404);
   return new Uint8Array(await image.arrayBuffer());
 }
@@ -653,11 +657,17 @@ async function exportPhoto(env, kind, id) {
   return jpegResponse(await readPhoto(env, rows[0][column]));
 }
 
-async function uploadImage(request, env, code) {
+async function uploadImage(request, env, url, code) {
   if (!await requireRole(request, env, "booth")) return loginRequired();
   const rows = await rest(env, `photobooth_uploads?select=storage_path&code=eq.${code}&deleted_at=is.null&limit=1`);
   if (!rows?.length) return error("找不到此相片。", 404);
-  return jpegResponse(await readPhoto(env, rows[0].storage_path));
+  const path = rows[0].storage_path;
+  if (url.searchParams.get("share") === "1") {
+    const downloadURL = await signPhoto(env, path, 15 * 60);
+    downloadURL.searchParams.set("download", `Helena-and-Pingu-${code}.jpg`);
+    return json({url: downloadURL.href});
+  }
+  return jpegResponse(await readPhoto(env, path));
 }
 
 async function confirmPrint(request, env, order) {
@@ -848,7 +858,7 @@ async function api(request, env, url, path, waitUntil) {
   }
   if (method === "POST" && path === "/api/uploads") return withPhotoWrite(env, () => upload(request, env));
   const originalMatch = /^\/api\/uploads\/(\d{3})$/.exec(path);
-  if (method === "GET" && originalMatch) return uploadImage(request, env, originalMatch[1]);
+  if (method === "GET" && originalMatch) return uploadImage(request, env, url, originalMatch[1]);
   if (method === "GET" && path === "/api/prints") return printQueue(request, env);
   const printPath = path.startsWith("/api/prints/") ? path.slice("/api/prints/".length) : "";
   const order = generationCode(printPath);

@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f8f4ed">
 <title>選擇相片效果</title>
-<link rel="stylesheet" href="./style.css?v=2">
-<script type="module" src="./booth.js"></script>
+<link rel="stylesheet" href="./style.css?v=3">
+<script type="module" src="./booth.js?v=1"></script>
 </head>
 <body class="booth">
 <header class="masthead">
@@ -51,11 +51,19 @@
 <section id="preview" hidden>
   <h1>生成完成</h1>
   <div class="preview-layout">
-    <figure class="print-preview"><img id="composite"></figure>
+    <figure class="print-preview"><img id="composite" alt="原相與生成效果的列印預覽"></figure>
     <div class="preview-actions">
-      <span class="hint">列印編號</span>
-      <output id="preview-code" class="big-code"></output>
-      <button class="primary wide" id="confirm">確認列印</button>
+      <div class="guest-download" id="guest-download" hidden>
+        <h2>掃描 QR Code 下載原相</h2>
+        <p class="hint">下載已裁剪的上載原相，沒有加白邊。連結有效期為 15 分鐘。</p>
+        <a id="download-link" target="_blank" rel="noreferrer" hidden>
+          <img id="download-qr" alt="下載原相。可用手機相機掃描或直接點按。">
+        </a>
+        <p id="download-status" class="message" role="status"></p>
+        <button class="secondary wide" id="retry-download" hidden>重新取得 QR Code</button>
+      </div>
+      <p>如想請兄弟幫忙印相，請按「確定列印」，再將下一頁顯示的列印編號交給兄弟。</p>
+      <button class="primary wide" id="confirm">確定列印</button>
       <button class="secondary wide" id="change">返回選擇效果</button>
       <p id="print-message" class="message" role="status"></p>
     </div>
@@ -64,7 +72,7 @@
 <section id="sent" class="card receipt" hidden>
   <span class="check" aria-hidden="true">✓</span>
   <h1>已提交列印申請</h1>
-  <p>請告知工作人員此列印編號。</p>
+  <p>請將以下列印編號交給兄弟。</p>
   <output class="big-code" id="print-code"></output>
   <button class="secondary" id="restart">完成</button>
 </section>

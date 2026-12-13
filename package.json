@@ -8,7 +8,8 @@
     "test": "node scripts/build.js && node --test scripts/*.test.js supabase/tests/*.test.js"
   },
   "dependencies": {
-    "@zip.js/zip.js": "2.8.11"
+    "@zip.js/zip.js": "2.8.11",
+    "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.1"

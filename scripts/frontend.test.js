@@ -13,13 +13,14 @@ test('Pages build uses relative assets and contains no server bundle', async () 
     } else {
       assert.match(html, /href="\.\/style\.css\?v=\d+"/);
     }
-    const version = page === 'booth' ? '' : '\\?v=\\d+';
-    const script = new RegExp('src="\\./' + page + '\\.js' + version + '"');
+    const script = new RegExp('src="\\./' + page + '\\.js\\?v=\\d+"');
     assert.match(html, script);
     assert.doesNotMatch(html, /(?:src|href)="\//);
     if (page !== 'upload') assert.match(html, /<main[^>]* hidden>/);
   }
   assert.deepEqual(await readFile('dist/site/wedding-masthead.webp'), await readFile('public/wedding-masthead.webp'));
+  const {default: qrCode} = await import('../dist/site/qrcode.js');
+  assert.equal(typeof qrCode, 'function');
   const index = await readFile('dist/site/index.html', 'utf8');
   assert.match(index, /\.\/upload\.html/);
   const config = await readFile('dist/site/config.js', 'utf8');
