@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" sizes="180x180" href="./apple-touch-icon.png">
 <title>選擇相片效果</title>
 <link rel="stylesheet" href="./style.css?v=4">
-<script type="module" src="./booth-entry.js?v=1"></script>
+<script type="module" src="./booth-entry.js?v=2"></script>
 </head>
 <body class="booth">
 <header class="masthead">
@@ -57,10 +57,10 @@
     <figure class="print-preview"><img id="composite" alt="原相與生成效果的列印預覽"></figure>
     <div class="preview-actions">
       <div class="guest-download" id="guest-download" hidden>
-        <h2>掃描 QR Code 下載合併相片</h2>
+        <h2>掃描 QR Code 下載相片</h2>
         <p class="hint">連結有效期為 15 分鐘。</p>
         <a id="download-link" target="_blank" rel="noreferrer" hidden>
-          <img id="download-qr" alt="下載合併相片。可用手機相機掃描或直接點按。">
+          <img id="download-qr" alt="下載相片。可用手機相機掃描或直接點按。">
         </a>
         <p id="download-status" class="message" role="status"></p>
         <button class="secondary wide" id="retry-download" hidden>重新取得 QR Code</button>
@@ -81,7 +81,7 @@
 </section>
 </main>
 <main id="guest-photo" class="narrow guest-photo" hidden>
-  <h1>下載合併相片</h1>
+  <h1>下載相片</h1>
   <p id="guest-photo-status" class="message" role="status">正在準備相片…</p>
   <a id="guest-photo-save" class="download wide" hidden>下載 JPG</a>
   <img id="guest-photo-preview" alt="上半為原相，下半為生成效果" hidden>

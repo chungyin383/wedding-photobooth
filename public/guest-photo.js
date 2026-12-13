@@ -2,7 +2,7 @@ import {element, loadImage, request} from './common.js';
 import {composePrint} from './print-layout.js?v=2';
 
 export async function showGuestPhoto(token) {
-  document.title = '下載合併相片';
+  document.title = '下載相片';
   element('guest-photo').hidden = false;
   const status = element('guest-photo-status');
   const path = '/api/shared-photo/' + encodeURIComponent(token);
