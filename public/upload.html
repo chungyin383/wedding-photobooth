@@ -9,7 +9,7 @@
 <link rel="icon" type="image/png" sizes="180x180" href="./apple-touch-icon.png">
 <title>上載相片</title>
 <link rel="stylesheet" href="./style.css?v=2" data-inline>
-<script type="module" src="./upload.js?v=2"></script>
+<script type="module" src="./upload.js?v=3"></script>
 </head>
 <body class="upload">
 <header class="masthead">
@@ -26,9 +26,12 @@
     <span>選擇相片</span>
   </label>
   <div id="editor" class="card" hidden>
-    <canvas id="crop" width="1181" height="874" aria-label="相片裁剪預覽"></canvas>
+    <div id="crop-frame">
+      <canvas id="crop" width="1181" height="874" aria-label="相片裁剪預覽" aria-describedby="bleed-hint"></canvas>
+    </div>
     <div class="crop-controls">
       <p class="hint">拖曳相片以調整位置，使用滑桿縮放。</p>
+      <p class="hint" id="bleed-hint">紅色點線外是裁剪區域，列印時有機會被裁走。請將人臉和重要內容留在紅線內。</p>
       <label class="range"><span>縮放</span><input id="zoom" type="range" min="1" max="3" step=".02" value="1"></label>
       <p id="crop-quality" class="message crop-quality" role="status"></p>
       <div class="actions"><button class="secondary" id="replace">更換相片</button><button class="primary" id="submit" aria-describedby="crop-quality">確認上載</button></div>

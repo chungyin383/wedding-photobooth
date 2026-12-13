@@ -210,7 +210,19 @@ dialog::backdrop{background:#221a24a0}
 
 #live-preview{display:block;width:100%;height:auto;background:var(--paper)}
 
-#crop{display:block;width:auto;max-width:100%;max-height:55vh;margin-inline:auto}
+#crop-frame{position:relative;width:min(100%,calc(55vh * 1181 / 874));margin-inline:auto}
+#crop-frame.direct{width:min(100%,calc(55vh * 1181 / 1748))}
+#crop-frame::after{
+  content:"";
+  position:absolute;
+  /* The guide is inset 5 mm on each side of a 100 mm wide print. */
+  inset:0;
+  margin:5%;
+  border:2px dotted #d21c32;
+  box-shadow:0 0 0 1px #fff9,inset 0 0 0 1px #fff9;
+  pointer-events:none;
+}
+#bleed-hint{color:#a61d31}
 #saved-codes{margin-top:16px}
 #saved-codes summary{cursor:pointer;padding-block:6px}
 #saved-codes ul{padding-inline-start:1.4em}

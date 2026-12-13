@@ -5,6 +5,7 @@ import {cropQuality, panelHeight, printHeight} from './print-layout.js';
 
 const file = element('file');
 const canvas = element('crop');
+const cropFrame = element('crop-frame');
 const zoom = element('zoom');
 const ctx = canvas.getContext('2d', {alpha:false});
 const picker = element('picker');
@@ -66,6 +67,7 @@ function refreshState() {
       const height = state.mode === 'direct' ? printHeight : panelHeight;
       if (canvas.height !== height) {
         canvas.height = height;
+        cropFrame.classList.toggle('direct', height === printHeight);
         if (image) centerCrop();
       }
       element('upload-intro').textContent = state.mode === 'direct'
