@@ -19,10 +19,11 @@ for (const file of ['style.css', 'config.js', 'common.js', 'print-code.js', 'pri
 const qrModule = 'node_modules/qrcode-generator/dist/qrcode.mjs';
 assets['/qrcode.js'] = {type: 'text/javascript; charset=utf-8', body: readFileSync(qrModule, 'utf8')};
 copyFileSync(qrModule, 'dist/site/qrcode.js');
-const masthead = 'wedding-masthead.webp';
-const mastheadPath = 'public/' + masthead;
-assets['/' + masthead] = {type: 'image/webp', base64: readFileSync(mastheadPath).toString('base64')};
-copyFileSync(mastheadPath, 'dist/site/' + masthead);
+for (const [file, type] of [['wedding-masthead.webp', 'image/webp'], ['apple-touch-icon.png', 'image/png']]) {
+  const source = 'public/' + file;
+  assets['/' + file] = {type, base64: readFileSync(source).toString('base64')};
+  copyFileSync(source, 'dist/site/' + file);
+}
 copyFileSync('node_modules/@zip.js/zip.js/dist/zip-core.min.js', 'dist/site/zip-core.min.js');
 copyFileSync('node_modules/@zip.js/zip.js/LICENSE', 'dist/site/zip-license.txt');
 assets['/config.js'].body = "export const supabaseUrl = ''; export const supabasePublishableKey = ''; export const useLocalPrototype = true;";
