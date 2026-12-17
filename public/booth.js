@@ -21,7 +21,6 @@ const liveContext = livePreview.getContext('2d', {alpha:false});
 const styleMessage = element('style-message');
 const printMessage = element('print-message');
 const downloadPanel = element('guest-download');
-const downloadLink = element('download-link');
 const downloadQr = element('download-qr');
 const downloadStatus = element('download-status');
 const retryDownload = element('retry-download');
@@ -35,8 +34,7 @@ function show(id) {
     element(section).hidden = section !== id;
   }
   if (id !== 'preview') {
-    downloadLink.hidden = true;
-    downloadLink.removeAttribute('href');
+    downloadQr.hidden = true;
     downloadQr.removeAttribute('src');
   }
   window.scrollTo(0, 0);
@@ -68,7 +66,7 @@ function reset() {
 async function showDownloadQr() {
   const attempt = previewRequest;
   downloadPanel.hidden = false;
-  downloadLink.hidden = true;
+  downloadQr.hidden = true;
   retryDownload.hidden = true;
   downloadStatus.textContent = '正在準備 QR Code…';
   try {
@@ -82,8 +80,7 @@ async function showDownloadQr() {
     qr.addData(url.href);
     qr.make();
     downloadQr.src = qr.createDataURL(3, 12);
-    downloadLink.href = url.href;
-    downloadLink.hidden = false;
+    downloadQr.hidden = false;
     downloadStatus.textContent = '';
   } catch {
     if (attempt !== previewRequest || element('preview').hidden) return;

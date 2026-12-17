@@ -68,8 +68,7 @@ legend{margin-bottom:9px;padding:0}
 .guest-download{padding:14px 16px;text-align:center;background:#fff;border-radius:12px}
 .guest-download h2{margin:0;font-size:1.1rem}
 .guest-download .hint{margin:6px 0}
-.guest-download a{display:inline-block;max-width:100%}
-.guest-download img{display:block;max-width:100%;height:auto;image-rendering:pixelated}
+.guest-download img{display:block;max-width:100%;height:auto;margin-inline:auto;image-rendering:pixelated;pointer-events:none}
 .guest-download .message:empty{display:none}
 .guest-photo img{display:block;width:100%;height:auto;margin-top:16px;border-radius:8px}
 .guest-photo .download{background:var(--accent);color:#fff}
